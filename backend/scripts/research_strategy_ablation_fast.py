@@ -690,6 +690,9 @@ def _process_day(signal_date: str) -> dict:
                     "code": str(card.get("code")),
                     "net": float(tr.net_return_pct),
                     "exit": str(getattr(tr, "exit_reason", "")),
+                    # 超额口径要按实际持有日数取同期等权基准（goal_metrics / holding_benchmark_return）
+                    "hold": int(tr.holding_days),
+                    "exit_date": str(tr.exit_date or ""),
                 }
             )
             if arm == "__all__":
