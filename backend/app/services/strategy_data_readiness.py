@@ -106,6 +106,8 @@ SHORT_DEPS: dict[str, tuple[Dep, ...]] = {
     "chen-xiaoqun-skill": _SHORT_BASE + (("dragon_tiger", 0),),
     "oversold-capital-reversal": _SHORT_BASE,
     "sector-relative-strength-leader": _SHORT_BASE,
+    # 突破/量比/涨幅用日K；涨停、主力净流入、主线题材三项加分分别用涨停板、资金流、概念板块
+    "volume-platform-breakout": _SHORT_BASE,
     # 市场 RSI6 用日K；成交额/涨跌停家数用收盘快照。不需要涨停池/资金流/概念板块。
     "rsi6-capitulation": (("daily_kbars", 0), ("stock_quotes", 0)),
 }

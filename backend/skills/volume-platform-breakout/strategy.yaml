@@ -1,11 +1,11 @@
-id: research-platform-breakout
+id: volume-platform-breakout
 name: 放量突破平台
-enabled: false
+enabled: true
 weight: 1.0
 default_entry_mode: next_open
 meta:
   author: grokbot
-  version: 0.1.0
+  version: 1.0.0
   holding_days: [1, 3, 5]
   strategy_independence: 0.8
 contract:

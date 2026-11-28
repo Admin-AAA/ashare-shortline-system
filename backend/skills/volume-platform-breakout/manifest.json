@@ -1,0 +1,12 @@
+{
+  "id": "volume-platform-breakout",
+  "name": "放量突破平台",
+  "version": "1.0.0",
+  "mode": "declarative",
+  "status": "active",
+  "requirements": ["stock_feature_context"],
+  "capabilities": ["signal_evaluation"],
+  "enabled": true,
+  "source_type": "local",
+  "description": "60 日新高突破、5/20 日量比 ≥1.3、当日涨幅 ≥4%、20 日涨幅 ≤25%；次日开盘买，默认出场。L-251：全期 80 笔扣费超额 +119.8，2024/2025/2026 三年均为正。"
+}
