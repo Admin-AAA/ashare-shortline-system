@@ -2469,3 +2469,19 @@ W3 45/**64.44%**/**PF2.158**/Σ+84.6/**MDD−7.16** —— 三窗仍全部达标
   - **(d) 退出只移进 `NON_SUE_NEAR_DUP_DEMOTE_REASONS`，定义、回测指标、历史选股保留；晚间大宗钩子在策略不在 STRATEGIES 时空跑。**
 - 吸收位置：`backend/app/services/midterm_service.py`（`NON_SUE_NEAR_DUP_CHAMPIONS`、`NON_SUE_CULL_PROTECTED`、`NON_SUE_NEAR_DUP_DEMOTE_REASONS`、`generate_block_trade_picks`）、`backend/app/services/goal_metrics.py`（第三项与短线判定改为超额）、`backend/app/services/data_quality_monitor.py`、相关测试、`CLAUDE.md` 策略治理。
 - 相关：L-238、L-240（本条覆盖其「净正即留」部分）、L-244、L-246、L-247、L-249。
+
+## L-251 短线 8 条研究原型按超额门槛复核：只有放量突破平台全期超额为正，龙头首阴近 12 个月为正、拼全期后为负
+
+- 状态：active（DECISION，2026-11-29）。
+- 适用：`backend/research_skills/` 下短线原型的上线判断；以后再提首板、连板接力、龙头首阴这几类短线原型时先看本条。
+- 口径：`research_strategy_ablation_fast.py --solo-arms` 真单策略回放（其余 8 条短线全部排除，等权，每日最多 6 张），逐笔扣费净收益减 EWALL.A 同信号日、同实际持有日数、同成本的基准；独有 = 同日同票不在现役短线 `short_trade_rows` 里。先跑近 12 个月 2025-11-03～2026-11-26，为正的再补 2024-01-02～2025-10-31。评估脚本 `output/healthcheck-20261126/s1_eval.py` / `s1_combine.py`，结果 `backend/output/research/short_candidates_20261128/s1_eval*.json`。
+- 证据：
+  - 近 12 个月超额合计为负，直接淘汰：research-first-board（178 笔，−17.0）、research-first-board-b（10 笔，−49.4）、research-ladder-relay（19 笔，−16.2）、-b（20 笔，−9.9）、-c（7 笔，−13.9）；research-first-board-c 全年 0 笔。
+  - research-leader-first-yin：近 12 个月 84 笔 +55.2，2024-01～2025-10 54 笔 −114.2；全期 138 笔超额 −59.0，按年 2024 −72.4 / 2025 −31.1 / 2026 +44.3，逐月为正 14/32。淘汰。
+  - research-platform-breakout：近 12 个月 33 笔 +62.9，前段 47 笔 +56.9；全期 80 笔、66 个信号日，净合计 +66.9，超额合计 +119.8（每笔 +1.50），按年 2024 +10.6 / 2025 +34.1 / 2026 +75.4，逐月为正 15/28；去掉超额最高 3 个信号日后 +21.7，去掉最高 5 天后 −15.2。与现役短线零重叠。生产每日 3 张上限只影响 2025-02-25 一天（5 张截到 3 张，截掉的两张合计 −5.6），不降低超额。
+- 永久规则：
+  - **(a) 短线原型只看近 12 个月不够：龙头首阴近 12 个月超额 +55，拼上前 22 个月变成 −59。近 12 个月为正只是补跑全期的入场券。**
+  - **(b) 首板（含封板质量变体）与连板接力在真单策略口径下超额为负，不再换参数重挖。**
+  - **(c) 放量突破平台过门槛，但超额集中在少数信号日（去掉前 5 天转负），上线后按 live_forward 单独跟踪，实盘超额连续 3 个月为负就复核去留。**
+- 吸收位置：`backend/research_skills/research-platform-breakout/`（上线时移入 `backend/skills/`）、`output/healthcheck-20261126/goal_loop_state.md`。
+- 相关：L-225（短线回放与实盘分段口径）、L-236(a)（去掉超额最高 3 个信号日）、L-250（超额门槛）。
