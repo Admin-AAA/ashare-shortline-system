@@ -1,0 +1,53 @@
+"""回放按信号日整市场缓存的辅助视图，必须与逐日 SQL 逐字段一致（含 coverage、龙虎榜、同热度板块的先后）。"""
+from app.models.market import CapitalFlow, ConceptSector, ConceptSectorStock, DailyBasic
+from app.models.tables import DragonTiger
+from app.services.auxiliary import state_adapters as sa
+from app.services.auxiliary.application import load_auxiliary_feature_views
+
+DAY = "2026-06-10"
+
+
+def _seed(db):
+    db.add_all([
+        ConceptSector(sector_code="S2", trade_date=DAY, sector_name="乙", heat_rank=1),
+        ConceptSector(sector_code="S1", trade_date=DAY, sector_name="甲", heat_rank=1),
+        ConceptSector(sector_code="S3", trade_date=DAY, sector_name="丙", heat_rank=5),
+        ConceptSectorStock(sector_code="S2", code="600001", trade_date=DAY),
+        ConceptSectorStock(sector_code="S3", code="600001", trade_date=DAY),
+        ConceptSectorStock(sector_code="S1", code="600001", trade_date=DAY),
+        ConceptSectorStock(sector_code="S1", code="600002", trade_date=DAY),
+        CapitalFlow(code="600001", trade_date=DAY, main_net_inflow_yi=1.5),
+        CapitalFlow(code="600003", trade_date=DAY, main_net_inflow_yi=-0.5),
+        DailyBasic(code="600002", trade_date=DAY, pe_ttm=12.0),
+        DragonTiger(code="600001", trade_date="2026-06-09", net_amount_yi=0.8),
+        DragonTiger(code="600009", trade_date="2026-06-09", net_amount_yi=0.2),
+    ])
+    db.flush()
+
+
+def test_day_memo_views_match_sql(db, monkeypatch):
+    _seed(db)
+    subsets = [["600001", "600002", "600003", "600009"], ["600002"], ["600001", "699999"]]
+    monkeypatch.setitem(sa._REPLAY_PRELOAD, "on", False)
+    via_sql = [dict(load_auxiliary_feature_views(db, s, trade_date=DAY)) for s in subsets]
+    monkeypatch.setitem(sa._REPLAY_PRELOAD, "on", True)
+    monkeypatch.delitem(sa._REPLAY_PRELOAD, "day_memo", raising=False)
+    via_memo = [dict(load_auxiliary_feature_views(db, s, trade_date=DAY)) for s in subsets]
+    for a, b in zip(via_sql, via_memo):
+        assert a == b
+    # 截取只含请求代码；同热度板块按 sector_code 排在前面
+    assert set(via_memo[1]["concept_sectors"]) == {"600002"}
+    assert [x["sector_code"] for x in via_memo[0]["concept_sectors"]["600001"]] == ["S1", "S2", "S3"]
+    assert via_memo[2]["coverage"]["capital_flow"]["missing_instruments"] == ("699999",)
+
+
+def test_day_memo_copies_rows(db, monkeypatch):
+    _seed(db)
+    monkeypatch.setitem(sa._REPLAY_PRELOAD, "on", True)
+    monkeypatch.delitem(sa._REPLAY_PRELOAD, "day_memo", raising=False)
+    first = load_auxiliary_feature_views(db, ["600001"], trade_date=DAY)
+    first["capital_flows"]["600001"]["main_net_inflow_yi"] = 99.0
+    first["concept_sectors"]["600001"][0]["sector_name"] = "改"
+    second = load_auxiliary_feature_views(db, ["600001"], trade_date=DAY)
+    assert second["capital_flows"]["600001"]["main_net_inflow_yi"] == 1.5
+    assert second["concept_sectors"]["600001"][0]["sector_name"] == "甲"

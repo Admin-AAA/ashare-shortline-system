@@ -327,9 +327,24 @@ class SQLAlchemyStateRepository:
             count = 0
             observed = None
             covered_set: set[str] = set()
-            for code_v, cnt_v, max_v in self._connection.execute(
-                select(table.c.code, func.count(), func.max(freshness)).where(*conditions).group_by(table.c.code)
-            ):
+            if _REPLAY_PRELOAD["on"]:
+                # 回放：整市场按 code 分组一次，再取请求代码的组，与带 code IN 的分组结果逐组相同
+                day_conditions = conditions[1:]
+                per_code = _day_cached(
+                    request.trade_date.isoformat(),
+                    ("inspect", table.name),
+                    lambda: list(self._connection.execute(
+                        select(table.c.code, func.count(), func.max(freshness))
+                        .where(*day_conditions).group_by(table.c.code)
+                    )),
+                )
+                wanted = set(request.requested_codes)
+                groups = [g for g in per_code if g[0] in wanted]
+            else:
+                groups = self._connection.execute(
+                    select(table.c.code, func.count(), func.max(freshness)).where(*conditions).group_by(table.c.code)
+                )
+            for code_v, cnt_v, max_v in groups:
                 count += int(cnt_v or 0)
                 if max_v is not None and (observed is None or max_v > observed):
                     observed = max_v
@@ -916,6 +931,13 @@ def _preloaded(session: Session, key: str):
         t = FinaIndicator
         stmt = select(t.code, t.end_date, t.ann_date, t.roe, t.grossprofit_margin, t.netprofit_yoy,
                       t.or_yoy, t.netprofit_margin, t.eps, t.bps)
+    elif key == "pledge":
+        # 逐日 SQL `code IN (...)` 每次扫约 55 万行、5 秒（2026-11-28 回放 1188 次合计 6000 秒），整表读一次。
+        # Core 行字典与 _row(ORM 对象) 同键同值，不受会话提交后对象过期影响。
+        for m in session.execute(select(PledgeStat.__table__)).mappings():
+            by_code[m["code"]].append(dict(m))
+        _REPLAY_PRELOAD[key] = dict(by_code)
+        return _REPLAY_PRELOAD[key]
     else:
         t = HolderNumber
         stmt = select(t.code, t.end_date, t.ann_date, t.holder_num)
@@ -923,6 +945,32 @@ def _preloaded(session: Session, key: str):
         by_code[row[0]].append(tuple(row))
     _REPLAY_PRELOAD[key] = dict(by_code)
     return _REPLAY_PRELOAD[key]
+
+
+def _day_cached(trade_date: str, key: tuple, build: Callable[[], Any]) -> Any:
+    """回放同一信号日内，prefilter/features × 各单策略臂会用不同代码子集重复读同一批表（2026-11-28 实测每天 16 次、
+    合计 150 秒）。按信号日整市场读一次，只保留当前信号日，切日即清空。"""
+    memo = _REPLAY_PRELOAD.setdefault("day_memo", {"date": None, "items": {}})
+    if memo["date"] != trade_date:
+        memo["date"] = trade_date
+        memo["items"] = {}
+    items = memo["items"]
+    if key not in items:
+        items[key] = build()
+    return items[key]
+
+
+def _copy_view_value(value: Any) -> Any:
+    # 逐次 SQL 每次返回新对象；缓存里的行被多次复用，交给调用方前复制一层，下游改动不会串到别的臂
+    if isinstance(value, dict):
+        return dict(value)
+    if isinstance(value, list):
+        return [dict(item) for item in value]
+    return value
+
+
+def _subset(full: Mapping[str, Any], codes: Sequence[str]) -> dict[str, Any]:
+    return {code: _copy_view_value(full[code]) for code in dict.fromkeys(codes) if code in full}
 
 CONCEPT_RETRY_AFTER_HM = "15:05"
 CONCEPT_RETRY_DELAY_SECONDS = 30.0
@@ -946,6 +994,19 @@ class _StateViews:
     def _target(request: AuxiliaryDatasetRequest) -> str:
         return request.trade_date.isoformat()
 
+    def _day_rows(self, model: Any, target: str, request: AuxiliaryDatasetRequest) -> dict[str, Any]:
+        """回放：某表 trade_date == target 的全市场行读一次（每表 (code, trade_date) 唯一），按请求代码截取。"""
+        t = model.__table__
+        full = _day_cached(
+            self._target(request),
+            ("rows", t.name, target),
+            lambda: {
+                r["code"]: dict(r)
+                for r in self._session.execute(select(t).where(t.c.trade_date == target)).mappings()
+            },
+        )
+        return _subset(full, request.requested_codes)
+
     def _decision_visible_date(self, model: Any, request: AuxiliaryDatasetRequest) -> str | None:
         """盘后决策时刻可见的最近交易日（L-163/L-167）。
 
@@ -953,15 +1014,28 @@ class _StateViews:
         2026-11-24 出票挪到 21:30 后口径不变：实盘与回放统一只读取严格早于信号日的最近一个有数据交易日，
         避免回放看到实盘看不到的信息。
         """
-        latest = self._session.scalar(
-            select(func.max(model.trade_date)).where(model.trade_date < self._target(request))
-        )
+        stmt = select(func.max(model.trade_date)).where(model.trade_date < self._target(request))
+        if _REPLAY_PRELOAD["on"]:
+            latest = _day_cached(self._target(request), ("visible", model.__tablename__), lambda: self._session.scalar(stmt))
+        else:
+            latest = self._session.scalar(stmt)
         if latest is None:
             return None
         return latest.isoformat() if hasattr(latest, "isoformat") else str(latest)
 
     def limit_up_board(self, request: AuxiliaryDatasetRequest) -> Mapping[str, Any]:
-        rows = self._session.scalars(select(LimitUpBoard).where(LimitUpBoard.trade_date == self._target(request))).all()
+        if _REPLAY_PRELOAD["on"]:
+            # 本视图不按代码过滤：全市场同一份，复制后返回
+            def build() -> dict[str, dict[str, Any]]:
+                rows_c = self._session.scalars(select(LimitUpBoard).where(LimitUpBoard.trade_date == self._target(request))).all()
+                return {
+                    "limit_up": {item.code: _row(item) for item in rows_c if item.limit_type == "U"},
+                    "broken_limit_up": {item.code: _row(item) for item in rows_c if item.limit_type == "Z"},
+                }
+
+            full = _day_cached(self._target(request), ("limit_up_board",), build)
+            return {key: {code: dict(row) for code, row in value.items()} for key, value in full.items()}
+        rows =self._session.scalars(select(LimitUpBoard).where(LimitUpBoard.trade_date == self._target(request))).all()
         return {
             "limit_up": {item.code: _row(item) for item in rows if item.limit_type == "U"},
             "broken_limit_up": {item.code: _row(item) for item in rows if item.limit_type == "Z"},
@@ -969,24 +1043,26 @@ class _StateViews:
 
     def concept_sector(self, request: AuxiliaryDatasetRequest) -> Mapping[str, Any]:
         if _REPLAY_PRELOAD["on"]:
-            # 回放：同一 SQL 走 Core 行（不建 ORM 对象/identity map），字典与 _row() 同键同值
+            # 回放：当日全市场成分与板块读一次（Core 行，字典与 _row() 同键同值），按请求代码截取。
+            # 排序与下方逐日 SQL 相同：(code, sector_code)。
             target = self._target(request)
-            mt, st = ConceptSectorStock.__table__, ConceptSector.__table__
-            members = list(self._session.execute(
-                select(mt.c.code, mt.c.sector_code).where(mt.c.code.in_(request.requested_codes), mt.c.trade_date == target)
-            ))
-            sector_codes = {m[1] for m in members}
-            sectors_c = {
-                r["sector_code"]: dict(r)
-                for r in self._session.execute(
-                    select(st).where(st.c.sector_code.in_(sector_codes), st.c.trade_date == target)
-                ).mappings()
-            }
-            grouped_c: dict[str, list[dict[str, Any]]] = defaultdict(list)
-            for code_m, sc in members:
-                if sector := sectors_c.get(sc):
-                    grouped_c[code_m].append(sector)
-            return {"concept_sectors": dict(grouped_c)}
+
+            def build() -> dict[str, list[dict[str, Any]]]:
+                mt, st = ConceptSectorStock.__table__, ConceptSector.__table__
+                sectors_c = {
+                    r["sector_code"]: dict(r)
+                    for r in self._session.execute(select(st).where(st.c.trade_date == target)).mappings()
+                }
+                grouped_c: dict[str, list[dict[str, Any]]] = defaultdict(list)
+                for code_m, sc in self._session.execute(
+                    select(mt.c.code, mt.c.sector_code).where(mt.c.trade_date == target)
+                    .order_by(mt.c.code, mt.c.sector_code)
+                ):
+                    if sector := sectors_c.get(sc):
+                        grouped_c[code_m].append(sector)
+                return dict(grouped_c)
+
+            return {"concept_sectors": _subset(_day_cached(target, ("concept_sector",), build), request.requested_codes)}
         target = self._target(request)
         if self._session.scalar(select(ConceptSector.id).where(ConceptSector.trade_date >= target).limit(1)) is None:
             # 仅当没有任何 >= 目标日的数据（即实盘最新日缺失）才回落；历史回放中的缺口不回落，保持回放口径不变
@@ -997,11 +1073,14 @@ class _StateViews:
             if latest is not None:
                 _concept_logger.warning("concept_sector: %s 无数据，回落使用 %s 的旧概念数据", target, latest)
                 target = latest.isoformat() if hasattr(latest, "isoformat") else str(latest)
+        # 显式排序：同一天有 375 组 (日期, heat_rank) 重复，同热度板块的先后决定 concept_sector_name 和 theme_tags。
+        # 不排序时返回顺序随执行计划变化（代码多走 trade_date 索引、代码少走 (code, sector_code) 索引），
+        # 同一只股票会因请求代码数不同而拿到不同的板块名。
         member_rows = self._session.scalars(
             select(ConceptSectorStock).where(
                 ConceptSectorStock.code.in_(request.requested_codes),
                 ConceptSectorStock.trade_date == target,
-            )
+            ).order_by(ConceptSectorStock.code, ConceptSectorStock.sector_code)
         ).all()
         sector_codes = {item.sector_code for item in member_rows}
         sectors = {
@@ -1025,23 +1104,24 @@ class _StateViews:
 
     def capital_flow(self, request: AuxiliaryDatasetRequest) -> Mapping[str, Any]:
         if _REPLAY_PRELOAD["on"]:
-            ct = CapitalFlow.__table__
-            return {"capital_flows": {
-                r["code"]: dict(r)
-                for r in self._session.execute(
-                    select(ct).where(ct.c.code.in_(request.requested_codes), ct.c.trade_date == self._target(request))
-                ).mappings()
-            }}
+            return {"capital_flows": self._day_rows(CapitalFlow, self._target(request), request)}
         rows = self._session.scalars(select(CapitalFlow).where(CapitalFlow.code.in_(request.requested_codes), CapitalFlow.trade_date == self._target(request))).all()
         return {"capital_flows": {item.code: _row(item) for item in rows}}
 
     def dragon_tiger(self, request: AuxiliaryDatasetRequest) -> Mapping[str, Any]:
         target = self._decision_visible_date(DragonTiger, request)
-        rows = (
-            self._session.scalars(select(DragonTiger).where(DragonTiger.trade_date == target)).all()
-            if target
-            else []
-        )
+        if _REPLAY_PRELOAD["on"]:
+            rows = _day_cached(
+                self._target(request),
+                ("dragon_tiger_rows", target),
+                lambda: self._session.scalars(select(DragonTiger).where(DragonTiger.trade_date == target)).all() if target else [],
+            )
+        else:
+            rows = (
+                self._session.scalars(select(DragonTiger).where(DragonTiger.trade_date == target)).all()
+                if target
+                else []
+            )
         wanted = set(request.requested_codes)
         return {
             "dragon_tigers": {
@@ -1073,6 +1153,8 @@ class _StateViews:
 
     def margin_detail(self, request: AuxiliaryDatasetRequest) -> Mapping[str, Any]:
         target = self._decision_visible_date(MarginDetail, request)
+        if _REPLAY_PRELOAD["on"]:
+            return {"margin_details": self._day_rows(MarginDetail, target, request) if target else {}}
         rows = (
             self._session.scalars(select(MarginDetail).where(MarginDetail.code.in_(request.requested_codes), MarginDetail.trade_date == target)).all()
             if target
@@ -1085,10 +1167,30 @@ class _StateViews:
         return {"hsgt_flow": None if item is None else {"north_money": item.north_money, "south_money": item.south_money, "hgt": item.hgt, "sgt": item.sgt}}
 
     def hsgt_top10(self, request: AuxiliaryDatasetRequest) -> Mapping[str, Any]:
-        rows = self._session.scalars(select(HsgtTop10).where(HsgtTop10.code.in_(request.requested_codes), HsgtTop10.trade_date == self._target(request))).all()
+        if _REPLAY_PRELOAD["on"]:
+            return {"hsgt_top10": {
+                code: {"rank": r["rank"], "amount": r["amount"], "net_amount": r["net_amount"], "buy": r["buy"]}
+                for code, r in self._day_rows(HsgtTop10, self._target(request), request).items()
+            }}
+        rows =self._session.scalars(select(HsgtTop10).where(HsgtTop10.code.in_(request.requested_codes), HsgtTop10.trade_date == self._target(request))).all()
         return {"hsgt_top10": {item.code: {"rank": item.rank, "amount": item.amount, "net_amount": item.net_amount, "buy": item.buy} for item in rows}}
 
     def pledge_stat(self, request: AuxiliaryDatasetRequest) -> Mapping[str, Any]:
+        if _REPLAY_PRELOAD["on"]:
+            as_of = self._as_of_date
+
+            def build() -> dict[str, dict[str, Any]]:
+                best: dict[str, dict[str, Any]] = {}
+                for code, items in _preloaded(self._session, "pledge").items():
+                    for m in items:
+                        if as_of is not None and str(m["end_date"]) > as_of:
+                            continue
+                        if code not in best or str(m["end_date"]) > str(best[code]["end_date"]):
+                            best[code] = m
+                return best
+
+            full = _day_cached(self._target(request), ("pledge_latest", as_of), build)
+            return {"pledges": _subset(full, request.requested_codes)}
         statement = select(PledgeStat).where(PledgeStat.code.in_(request.requested_codes))
         if self._as_of_date is not None:
             statement = statement.where(PledgeStat.end_date <= self._as_of_date)
@@ -1148,7 +1250,9 @@ class _StateViews:
         与 capital_flow 同样按当日取：这两个数据集都在盘前入库，21:30 正式推荐时
         当日数据已就绪；取不到时下游按缺失处理，不会写成 0。
         """
-        rows = self._session.scalars(
+        if _REPLAY_PRELOAD["on"]:
+            return {"daily_basics": self._day_rows(DailyBasic, self._target(request), request)}
+        rows =self._session.scalars(
             select(DailyBasic).where(
                 DailyBasic.code.in_(request.requested_codes),
                 DailyBasic.trade_date == self._target(request),
@@ -1157,7 +1261,9 @@ class _StateViews:
         return {"daily_basics": {item.code: _row(item) for item in rows}}
 
     def auction(self, request: AuxiliaryDatasetRequest) -> Mapping[str, Any]:
-        rows = self._session.scalars(select(AuctionData).where(AuctionData.code.in_(request.requested_codes), AuctionData.trade_date == self._target(request))).all()
+        if _REPLAY_PRELOAD["on"]:
+            return {"auctions": self._day_rows(AuctionData, self._target(request), request)}
+        rows =self._session.scalars(select(AuctionData).where(AuctionData.code.in_(request.requested_codes), AuctionData.trade_date == self._target(request))).all()
         return {"auctions": {item.code: _row(item) for item in rows}}
 
     def holder_number(self, request: AuxiliaryDatasetRequest) -> Mapping[str, Any]:

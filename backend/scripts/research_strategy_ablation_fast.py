@@ -373,8 +373,14 @@ def _worker_setup(
     gate_version: int | None = None,
     ctx_params: dict | None = None,
     only_skill: str | None = None,
+    mkt_returns: tuple[str, dict] | None = None,
 ) -> None:
     """每个进程（含主进程）各自准备 builder + session；worker 之间不共享任何对象。"""
+    if mkt_returns is not None:
+        # 等权指数按日均值由主进程整窗查一次：6 个进程各自首查 130 天全市场聚合会同时打满 MySQL、读超时
+        from app.services import market_trend as _mt
+
+        _mt.seed_mean_returns(*mkt_returns)
     if os.environ.get("ABLATION_ARROW_SYSTEM_POOL", "1") != "0":
         # mimalloc 不把释放的页还给系统（实测 0.43GB 表 RSS 2.1GB）；system 池 RSS 明显更低，取值无关
         import pyarrow as _pa
@@ -468,10 +474,11 @@ def _worker_init(
     gate_version: int | None = None,
     ctx_params: dict | None = None,
     only_skill: str | None = None,
+    mkt_returns: tuple[str, dict] | None = None,
 ) -> None:
     _worker_setup(window, arms, panel_dir, policy_note, policy_version,
                   skill_weight_mode, skill_weight_map, ep, gate_dates, gate_version, ctx_params,
-                  only_skill)
+                  only_skill, mkt_returns)
 
 
 def _process_day(signal_date: str) -> dict:
@@ -761,13 +768,20 @@ def run_window(db, window: str, targets: list[str], policy_note: str) -> dict:
         from concurrent.futures import ProcessPoolExecutor
 
         print(f"[parallel] {workers} 个进程逐日并行（交易日互相独立，结果按日回传）", flush=True)
+        from datetime import date as _date, timedelta as _td
+
+        from app.services import market_trend as _mt
+
+        _mkt_start = (_date.fromisoformat(trade_dates[0]) - _td(days=_mt._LOOKBACK_CAL_DAYS)).isoformat()  # noqa: SLF001
+        mkt_returns = (_mkt_start, _mt._query_mean_returns(db, _mkt_start, trade_dates[-1]))  # noqa: SLF001
         done = 0
         with ProcessPoolExecutor(
             max_workers=workers,
             initializer=_worker_init,
             initargs=(window, arms, panel_dir, policy_note, POLICY_VERSION["n"],
                       SKILL_WEIGHTS.get("mode"), SKILL_WEIGHTS.get("map"),
-                      EP_OVERRIDE.get("policy"), dict(GATE["map"]), GATE["version"], CTX_OVERRIDE.get("params"), ONLY_SKILL.get("sid")),
+                      EP_OVERRIDE.get("policy"), dict(GATE["map"]), GATE["version"], CTX_OVERRIDE.get("params"), ONLY_SKILL.get("sid"),
+                      mkt_returns),
         ) as pool:
             for res in pool.map(_process_day, trade_dates, chunksize=KBAR_CHUNK["n"]):
                 done += 1

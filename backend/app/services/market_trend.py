@@ -81,6 +81,13 @@ def daily_mean_returns(session: Any, start: str, end: str) -> dict[str, float]:
     return out
 
 
+def seed_mean_returns(start: str, returns: Mapping[str, float]) -> None:
+    """回放多进程：主进程查一次整窗按日均值后写入各进程缓存，与 daily_mean_returns 首次查询后的状态相同。"""
+    _RET_CACHE.clear()
+    _RET_CACHE.update(returns)
+    _COVER[:] = [start, max(returns) if returns else start]
+
+
 def _query_mean_returns(session: Any, start: str, end: str) -> dict[str, float]:
     pct = func.least(func.greatest(DailyKbar.pct_chg, -20.0), 20.0)
     rows = session.execute(
