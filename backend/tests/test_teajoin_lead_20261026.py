@@ -147,7 +147,8 @@ def test_capability_registry_consistent_with_probe_and_excludes_realtime():
     from app.services.datasource import teajoin_capability as cap
 
     assert not ({"rt_k", "rt_min", "anns_d", "news"} & cap.TEAJOIN_APIS)
-    assert "stk_mins" in cap.TEAJOIN_APIS and "stk_mins" not in cap.NOT_ROUTED  # 2026-10-26 21:00 开通并实测通过
+    # 2026-10-26 曾开通，2026-11-28 探测套餐已无分钟权限 → 移出可用名单，登记为不路由
+    assert "stk_mins" not in cap.TEAJOIN_APIS and "stk_mins" in cap.NOT_ROUTED
     assert cap.INTRADAY_SENSITIVE <= cap.TEAJOIN_APIS and cap.HEAVY_APIS <= cap.TEAJOIN_APIS and cap.FAST_APIS <= cap.TEAJOIN_APIS
     docs = Path(__file__).resolve().parents[2] / "docs"
     r1 = json.loads((docs / "teajoin_catalog_probe.json").read_text())["results"]
@@ -155,7 +156,7 @@ def test_capability_registry_consistent_with_probe_and_excludes_realtime():
     final = {r["api"]: r2.get(r["api"], r) for r in r1}
     unavailable = {a for a, r in final.items() if r["status"] not in ("ok", "empty")}
     assert not unavailable, unavailable
-    assert set(final) <= cap.TEAJOIN_APIS  # 目录里实测可用的都已登记
+    assert (set(final) - {"stk_mins"}) <= cap.TEAJOIN_APIS  # 目录里实测可用的都已登记（stk_mins 权限已收回）
 
 
 def test_real_router_builds_with_teajoin_leader_and_keeps_realtime_chain(monkeypatch):
@@ -169,12 +170,11 @@ def test_real_router_builds_with_teajoin_leader_and_keeps_realtime_chain(monkeyp
     try:
         router, _ = tc._build_provider_router()
         assert "teajoin" in router._leaders
-        # 盘后：批量接口 teajoin 排首；实时/分钟接口链路不含 teajoin
+        # 盘后：批量接口 teajoin 排首；实时/分钟接口链路不含 teajoin（stk_mins 套餐无分钟权限，2026-11-28）
         monkeypatch.setattr(tt, "_in_research_window", lambda n=None: False)
         assert [p.name for p in router._ordered_providers("cyq_perf")][0] == "teajoin"
-        for api in ("rt_k", "rt_min", "anns_d"):
+        for api in ("rt_k", "rt_min", "anns_d", "stk_mins"):
             assert "teajoin" not in [p.name for p in router._ordered_providers(api)]
-            assert [p.name for p in router._ordered_providers("stk_mins")][0] == "teajoin"  # 历史分钟：teajoin 主源（21:00 开通）
     finally:
         get_settings.cache_clear()
 

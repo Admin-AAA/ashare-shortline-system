@@ -444,11 +444,11 @@
   },
   "stk_mins": {
    "order": [
-    "promax",
-    "teajoin"
+    "promax"
    ],
    "unsupported": [
-    "quantdata"
+    "quantdata",
+    "teajoin"
    ],
    "tiers": [
     [
