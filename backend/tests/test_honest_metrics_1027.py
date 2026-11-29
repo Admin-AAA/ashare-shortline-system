@@ -260,6 +260,26 @@ def test_block_trade_pending_until_next_morning():
     assert classify_midlong({}, "2026-10-26", dt.datetime(2026, 10, 26, 22, 55), sids)["missing"] == ["mid-a"]
 
 
+def test_expected_midlong_excludes_strategy_live_after_trade_date(monkeypatch):
+    """2026-11-29 才上线的 mid-reduce-dip 不应对 11-27 判「缺运行记录」。"""
+    from app.services import daily_output_check as doc
+
+    assert "mid-reduce-dip" in doc.expected_midlong_strategies()  # 不给日期 = 当前现役全部
+    assert "mid-reduce-dip" not in doc.expected_midlong_strategies("2026-11-27")
+    assert "mid-reduce-dip" in doc.expected_midlong_strategies("2026-11-29")
+    # 一个早已在线的策略在任何日期都在
+    assert "mid-small-cap-weekly" in doc.expected_midlong_strategies("2026-01-02")
+
+    # 端到端：11-27 状态文件缺 mid-reduce-dip 不算失败，其它在线的缺了照常算
+    monkeypatch.setattr(doc, "expected_short_strategies", lambda db, trade_date=None: [])
+    monkeypatch.setattr(doc, "_live_short_runs", lambda db, d: {})
+    stored = {sid: {"status": "no_signal"} for sid in doc.expected_midlong_strategies("2026-11-27")}
+    monkeypatch.setattr(doc, "_midlong_status", lambda d: {"status_file": True, "stored": stored})
+    monkeypatch.setattr("app.services.strategy_data_readiness.blocked_on", lambda d: {})
+    st = doc.daily_output_status(None, "2026-11-27", now=dt.datetime(2026, 11, 29, 9, 0))
+    assert st["ok"] and st["midlong_missing"] == []
+
+
 def test_seal_fallback_not_cached_alerts_and_does_not_lock(monkeypatch):
     monkeypatch.undo()  # 去掉 autouse 的假日历，测真实的查表/兜底逻辑
     calls, alerts = [], []

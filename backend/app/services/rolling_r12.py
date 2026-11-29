@@ -512,11 +512,13 @@ def run_monthly(db, *, force: bool = False, now: _dt.datetime | None = None,
     cutoff, window_start, replay_start = man["cutoff"], man["window_start"], man["replay_start"]
     staging = month_dir(root, month) / "picks"
 
+    from app.services.daily_output_check import expected_midlong_strategies
     from scripts.rebuild_replay_picks import replay_midlong
 
     with local_first() as upstream:
-        replay = replay_midlong(db, replay_start, cutoff, list(ms.STRATEGIES), staging, stop_at=STOP_AT,
-                                apply_daily_cap=True, retry_waits=(60,), isolate_errors=True)
+        # 只回放截止日时已上线的策略：新策略上线前不存在，回放它们会产生窗口内无意义的历史批次。
+        replay = replay_midlong(db, replay_start, cutoff, expected_midlong_strategies(cutoff), staging,
+                                stop_at=STOP_AT, apply_daily_cap=True, retry_waits=(60,), isolate_errors=True)
     if replay.get("stopped"):
         # 计划内停下（00:00），不是失败：任务记 completed，下个交易日 22:30 按 manifest 同一截止日接着跑
         return {"status": "completed", "finished": False, "cutoff": cutoff,

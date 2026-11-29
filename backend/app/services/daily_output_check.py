@@ -36,6 +36,21 @@ OUTPUT_DEADLINE = _dt.time(22, 50)
 # 当晚 22:50 验收 / 22:55 快照时没有结果只记「待数据、未到点」；到次日 LATE_DATA_READY_TIME 仍没有才算失败（08:50 巡检）。
 LATE_DATA_STRATEGIES: dict[str, str] = {"mid-block-trade-premium": "大宗交易约 21:00 发布"}
 LATE_DATA_READY_TIME = _dt.time(8, 30)
+# 新上线的中长线策略上线日（北京日期）。midterm_service.STRATEGIES 里没有安装时间，只有代码里登记；
+# 新策略上线前不存在，对它上线前交易日判「缺运行记录」是误报（同短线 expected_short_strategies 按 installed_at 过滤）。
+# 新增策略上线时把上线日登记到这里。
+MIDLONG_LIVE_SINCE: dict[str, str] = {"mid-reduce-dip": "2026-11-29"}
+
+
+def expected_midlong_strategies(trade_date: str | None = None) -> list[str]:
+    """参与中长线每日运行的策略；trade_date 给定时排除该交易日之后才上线的策略。"""
+    from app.services import midterm_service as ms
+
+    ids = list(ms.STRATEGIES)
+    if trade_date is None:
+        return ids
+    td = str(trade_date)[:10]
+    return [sid for sid in ids if MIDLONG_LIVE_SINCE.get(sid, "0000-00-00") <= td]
 
 
 def expected_short_strategies(db, trade_date: str | None = None) -> list[str]:
@@ -140,7 +155,8 @@ def daily_output_status(db, trade_date: str, now: _dt.datetime | None = None) ->
     expected = expected_short_strategies(db, trade_date)
     done = _live_short_runs(db, trade_date)
     short_missing = sorted(set(expected) - set(done))
-    mid = classify_midlong(_midlong_status(trade_date)["stored"], trade_date, now, list(ms.STRATEGIES))
+    mid = classify_midlong(_midlong_status(trade_date)["stored"], trade_date, now,
+                           expected_midlong_strategies(trade_date))
     # 出票前数据就绪闸门拦下的策略（output/strategy_readiness/<日期>.json 里仍是未就绪）：同样算没出票，原因单列
     blocked = blocked_on(trade_date)
     short_not_ready = [sid for sid in short_missing if sid in blocked]
