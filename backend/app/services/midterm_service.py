@@ -139,6 +139,17 @@ STRATEGIES: dict[str, dict[str, Any]] = {
         "hold_days": 20,
         "schedule": "daily",
     },
+    # L-252 大比例减持公告×公告前已跌（output/mid-newsignal-20261127/cands5.py N3；预注册参数，2026-11-29 上线）
+    "mid-reduce-dip": {
+        "name": "大比例减持公告×公告前已跌（持20日）",
+        "horizon": "mid",
+        "summary": "每个交易日盘后，找当天（含上一交易日收盘后到当天之间的非交易日）发布的股东减持公告：同一只票所有减持公告（重要股东、高管、公司股东）合计占总股本≥1%，且信号日收盘前20个交易日复权跌幅≥10%。剔除ST、北交所、上市不足250个交易日、20日均成交额<5000万，剔除本策略仍在持有的票；按减持合计占总股本比例从高到低，次日开盘买入，各持有20个交易日。每天新推荐数量有上限（默认5只）。思路：减持抛压在公告前已被提前卖出，股价已被打下来，公告落地后卖压出尽。回测里公告前没跌的同类减持三段超额全负，只有公告前已跌的为正；胜率约44%，收益靠少数大涨票。减持公告每晚21:00补数时经数据网关增量拉取，当天公告没入库时当天不出票。",
+        "kind": "reduce_dip",
+        "min_reduce_ratio": 1.0,
+        "max_r20": -0.10,
+        "hold_days": 20,
+        "schedule": "daily",
+    },
     # §997 现金分红预案 × 公告前深跌（scripts/shortline_research/evdip_s996.py DIVP_DIP_h5；预注册 4b2cf0fd；§282 短线达标）
     "mid-divplan-dip": {
         "name": "分红预案×公告前深跌（持5日）",
@@ -1068,6 +1079,8 @@ NON_SUE_CULL_PROTECTED: tuple[str, ...] = (
     "mid-earnings-accel-dip",
     # 2026-11-28 新增（L-241）：大比例解禁落地×解禁前已跌，相对现役 29 条的独有信号全期扣费合计为正。
     "mid-unlock-dip",
+    # 2026-11-29 新增（L-252）：大比例减持公告×公告前已跌，相对现役 17 条的独有信号全期扣费超额合计 +1350。
+    "mid-reduce-dip",
     "mid-dividend-increase-vol",
     # 2026-11-28 全期复核恢复（L-240）：相对其余现役的独有信号全期扣费合计为正、0.27% 费用下仍为正。
     # 除 mid-repurchase-underreact 与 mid-smallcap-dividend-weekly 外超额合计为负，是观察项。
@@ -1678,6 +1691,60 @@ def unlock_dip_candidates(db, as_of: str, min_float_ratio: float, max_r20: float
         out.append({"code": code, "name": names.get(code, ""), "float_date": f"{fd[:4]}-{fd[4:6]}-{fd[6:8]}",
                     "float_ratio": round(ratio, 4), "r20": round(rv, 4), "score": round(ratio, 4)})
     return sorted(out, key=lambda x: (-x["float_ratio"], x["code"]))
+
+
+REDUCE_HOLDER_TYPES = ("G", "P", "C")  # 高管 / 个人股东 / 公司股东（L-252 预注册口径）
+
+
+def reduce_dip_candidates(db, as_of: str, min_reduce_ratio: float, max_r20: float,
+                          held: set[str]) -> list[dict[str, Any]] | None:
+    """L-252 mid-reduce-dip：公告日落在 (上一交易日, as_of] 的股东减持（in_de=DE，holder_type∈G/P/C），
+    同一只票窗口内全部减持 change_ratio（占总股本 %）合计 ≥ min_reduce_ratio，且 as_of 收盘前 20 日复权涨幅
+    r20 ≤ max_r20；流动性口径同 _liq_ok，另剔除北交所与 held。按合计比例降序、代码升序。
+    事件读 data/midterm/events/holdertrade_de_<年>.parquet（holdertrade_de_refresh 每晚 21:00 补数时经网关增量写入）；
+    文件里完全相同的行只算一次，同一股东同日多笔不同成交照常相加（与研究口径一致）。交易日不足返回 None。"""
+    import pandas as pd
+
+    from app.services.midterm_incentive import _r20
+    dates = [r[0] for r in db.execute(text(
+        "SELECT DISTINCT trade_date FROM daily_kbars WHERE code='000001' AND trade_date<=:d "
+        "ORDER BY trade_date DESC LIMIT 251"), {"d": as_of})]
+    if len(dates) < 251 or dates[0] != as_of:
+        return None
+    lo, hi = dates[1].replace("-", ""), as_of.replace("-", "")
+    files = [EVENTS_DIR / f"holdertrade_de_{y}.parquet" for y in sorted({lo[:4], hi[:4]})]
+    frames = [pd.read_parquet(f, columns=["ts_code", "ann_date", "holder_name", "holder_type", "in_de",
+                                          "change_vol", "change_ratio", "after_share", "avg_price"])
+              for f in files if f.exists()]
+    if not frames:
+        return []
+    ev = pd.concat(frames, ignore_index=True)
+    ev["ann_date"] = ev["ann_date"].astype(str).str.replace("-", "").str[:8]
+    ev = ev[(ev["ann_date"] > lo) & (ev["ann_date"] <= hi) & (ev["in_de"] == "DE")
+            & ev["holder_type"].isin(REDUCE_HOLDER_TYPES)].drop_duplicates()
+    ev = ev.assign(code=ev["ts_code"].astype(str).str[:6],
+                   change_ratio=pd.to_numeric(ev["change_ratio"], errors="coerce")).dropna(subset=["change_ratio"])
+    ev = ev[~ev["code"].str.startswith(("4", "8", "9")) & ~ev["code"].isin(held)]
+    total = ev.groupby("code")["change_ratio"].sum()
+    last_ann = ev.groupby("code")["ann_date"].max()
+    total = total[total >= min_reduce_ratio]
+    if total.empty:
+        return []
+    codes = sorted(total.index)
+    liq = _liq_ok(db, as_of, dates, codes)
+    r20 = _r20(db, as_of, dates, [c for c in codes if c in liq])
+    names = dict(db.execute(text("SELECT code,name FROM stocks WHERE code IN :codes").bindparams(
+        bindparam("codes", expanding=True)), {"codes": codes}).all())
+    out = []
+    for code in codes:
+        rv = r20.get(code)
+        if code not in liq or rv is None or rv > max_r20:
+            continue
+        ann = last_ann[code]
+        ratio = round(float(total[code]), 4)
+        out.append({"code": code, "name": names.get(code, ""), "ann_date": f"{ann[:4]}-{ann[4:6]}-{ann[6:8]}",
+                    "reduce_ratio": ratio, "r20": round(rv, 4), "score": ratio})
+    return sorted(out, key=lambda x: (-x["reduce_ratio"], x["code"]))
 
 
 # ── §1011 行业热点×深跌×企稳×量能确认 ──────────────────────────────────────────────
@@ -3513,6 +3580,17 @@ def _generate_picks_loop(db, as_of: str, d, force: bool, horizon, strategy_ids, 
                 continue
             result[sid] = _save_picks(sid, as_of, picks, apply_daily_cap)
             continue
+        if meta.get("kind") == "reduce_dip":
+            picks = reduce_dip_candidates(db, as_of, meta["min_reduce_ratio"], meta["max_r20"],
+                                          _held_codes(db, sid, as_of))
+            if picks is None:
+                result[sid] = "no_data"
+                continue
+            if not picks:
+                result[sid] = 0
+                continue
+            result[sid] = _save_picks(sid, as_of, picks, apply_daily_cap)
+            continue
         if meta.get("kind") == "sector_dip_stabilize":
             held = _held_codes(db, sid, as_of)
             pool = sector_dip_stabilize_candidates(db, as_of)
@@ -3909,6 +3987,10 @@ def annotate_pick(sid: str, p: dict[str, Any], rank: int | None = None) -> dict[
             score, label, better = round(float(p["float_ratio"]), 2), "解禁占总股本(%)", "higher"
             reason = (f"{p.get('float_date', '')} 限售股解禁，合计占总股本 {_f(score)}%（≥5%）；"
                       f"解禁日前20日涨幅 {_f(float(p.get('r20') or 0) * 100)}%（≤−10%，抛压已提前释放）")
+        elif kind == "reduce_dip":
+            score, label, better = round(float(p["reduce_ratio"]), 2), "减持合计占总股本(%)", "higher"
+            reason = (f"{p.get('ann_date', '')} 股东减持公告，合计占总股本 {_f(score)}%（≥1%）；"
+                      f"公告前20日涨幅 {_f(float(p.get('r20') or 0) * 100)}%（≤−10%，抛压已提前释放）")
         elif kind == "sector_dip_stabilize":
             score, label, better = round(float(p["r20"]) * 100, 2), "近20日涨幅(%)", "lower"
             reason = (f"行业「{p.get('industry', '')}」近5日等权收益 {_f(float(p.get('ind_r5', 0)) * 100, 2)}%（前5热点）；"

@@ -56,7 +56,11 @@ PLAIN_LABELS: dict[str, str] = {
     "forecast_hist": "历史业绩预告（本地）",
     "dividend_hist": "历史分红（本地）",
     "share_float_calendar": "限售解禁日历",
+    "holdertrade_de": "股东减持公告",
 }
+# 股东减持事件 parquet（L-252 mid-reduce-dip）：2022-04 起每个交易日都有减持公告，最新公告日必须到 as_of；
+# 21:00 晚间补数的 holdertrade_de_refresh 写入，没写到当天就当天不出票（推后 1 天超额少约三成）。
+HOLDERTRADE_DE_GLOB = "holdertrade_de_20[0-9][0-9].parquet"
 # 解禁日历是「未来日期」表，不能按 MAX(日期) 判（有排到 2035 年的长期限售，永远「最新」）。
 # 改看 as_of 之后 SHARE_FLOAT_AHEAD_DAYS 天里排了多少条解禁：东财日历每天刷新时平常有数百条
 # （2026-11-28 实测 12 月 338 条），日历停更后这个窗口会逐日变空。
@@ -152,6 +156,8 @@ MID_KIND_DEPS: dict[str, tuple[Dep, ...]] = {
     "sector_dip_stabilize": _EVENT,
     # L-241 大比例解禁×解禁前已跌（mid-unlock-dip）：r20 用当天日K，事件读本地解禁日历 share_floats
     "unlock_dip": _EVENT + (("share_float_calendar", 0),),
+    # L-252 大比例减持×公告前已跌（mid-reduce-dip）：事件读本地减持 parquet，当天公告必须已入库
+    "reduce_dip": _EVENT + (("holdertrade_de", 0),),
 }
 MID_DEFAULT: tuple[Dep, ...] = _EVENT
 
@@ -244,6 +250,28 @@ def check_share_float_calendar(db, as_of: str) -> dict[str, Any]:
                                      f"（平常数百条，至少应有 {SHARE_FLOAT_MIN_AHEAD_ROWS} 条），日历可能停更")}
 
 
+def check_holdertrade_de(as_of: str, events_dir: Path | None = None) -> dict[str, Any]:
+    """L-252：减持事件 parquet 的最新公告日 ≥ as_of 才算就绪（只看 as_of 当年及上一年的文件）。"""
+    import pandas as pd
+
+    from app.services.midterm_service import EVENTS_DIR
+
+    label = PLAIN_LABELS["holdertrade_de"]
+    base = events_dir or EVENTS_DIR
+    years = {as_of[:4], str(int(as_of[:4]) - 1)}
+    latest = None
+    for f in sorted(base.glob(HOLDERTRADE_DE_GLOB)):
+        if f.stem[-4:] not in years:
+            continue
+        s = pd.read_parquet(f, columns=["ann_date"])["ann_date"].astype(str).str.replace("-", "").str[:8]
+        s = s[(s.str.len() == 8) & (s <= as_of.replace("-", ""))]
+        if len(s):
+            latest = max(latest or "", dq.norm_date(s.max()))
+    ok = bool(latest) and latest >= as_of
+    return {"key": "holdertrade_de", "label": label, "dir": "midterm/events", "latest": latest, "expected": as_of,
+            "ok": ok, "reason": "" if ok else f"{label} 最新 {_mmdd(latest)}，应为 {_mmdd(as_of)}（21:00 晚间补数没拉到当天）"}
+
+
 class ReadinessGate:
     """一次出票（同一 as_of）里共用的数据集检查结果；每个数据集只查一次。"""
 
@@ -263,6 +291,9 @@ class ReadinessGate:
                 self._cache[ck] = check_dir_dataset(key, self.as_of, now=self.now, base=self.data_dir)
             elif key == "share_float_calendar":
                 self._cache[ck] = check_share_float_calendar(self.db, self.as_of)
+            elif key == "holdertrade_de":
+                self._cache[ck] = check_holdertrade_de(
+                    self.as_of, None if self.data_dir is None else self.data_dir / "midterm" / "events")
             else:
                 if self._open_days is None:
                     self._open_days = _open_days_with(self.db, self.as_of)
