@@ -104,6 +104,9 @@ class DailyKbar(Base):
         UniqueConstraint("code", "trade_date", name="uq_daily_kbar_code_date"),
         Index("idx_kbars_td_ma5", "trade_date", "ma5"),
         Index("ix_kbars_td_chip50", "trade_date", "chip_cost_50"),
+        # kbar_cache 每次刷新按交易日指纹（count + sum 这 6 列）全表 GROUP BY；覆盖索引免回表。
+        Index("ix_kbars_td_fp", "trade_date", "close", "chip_cost_50", "ma60", "max_dd60",
+              "turnover_rate", "rsi_6"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
