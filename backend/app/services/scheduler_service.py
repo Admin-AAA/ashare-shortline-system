@@ -489,6 +489,30 @@ def _refresh_qvix(task_id: str) -> dict[str, Any]:
     return out
 
 
+def _refresh_holdertrade_de(db, task_id: str) -> dict[str, Any]:
+    """21:00 晚间补数后、出票前增量拉股东减持事件（mid-reduce-dip 读它，L-252）；非致命，失败与工作日 0 行都告警。"""
+    trade_date = ""
+    try:
+        trade_date = str(_latest_allowed_bar_date())[:10]
+        from app.services import data_quality_monitor as _dq
+        from app.services.holdertrade_de_refresh import refresh
+
+        out = refresh(trade_date, trade_date in set(_dq.load_open_days(db)))
+    except Exception as exc:  # noqa: BLE001 - 不能打断补数主任务，但必须告警
+        logger.warning("股东减持事件日更异常 (%s): %s", task_id, exc, exc_info=True)
+        out = {"status": "failed", "error": f"{type(exc).__name__}: {str(exc)[:200]}"}
+        try:
+            from app.core.alerts import emit_alert
+
+            emit_alert("holdertrade_de_refresh_failed", trade_date or datetime.now().strftime("%Y-%m-%d"),
+                       f"股东减持事件日更异常：{out['error']}")
+        except Exception:  # noqa: BLE001
+            logger.debug("holdertrade_de alert failed", exc_info=True)
+    if out.get("status") != "completed":
+        logger.warning("股东减持事件日更 (%s, T=%s): %s", task_id, trade_date, out)
+    return out
+
+
 # 本地逐股财务指标库 data/midterm/fina：10-17 一次性补数后没有任何任务更新（三季报只 47 只），rolling_r12 本地优先、
 # SUE 家族的历史、fina_fallback 基线都读它。每晚补数后按报告期增量追加（最近 4 期，每期 1~2 次网关调用，只追加新公告版本）。
 LOCAL_FINA_REFRESH_TIMEOUT_SECONDS = 1800
@@ -1267,6 +1291,8 @@ def _execute_task(
                 # 在 QVIX 缺数时静默降级成仅价格门。独立的 21:10 定时任务晚于这里的出票，
                 # 只靠它当日出票永远读不到当日 QVIX。非致命，失败只告警不改补数任务状态。
                 result["qvix_refresh"] = _refresh_qvix(task_id)
+                # 股东减持事件同理要排在出票之前：mid-reduce-dip 读当天减持公告（L-252）。
+                result["holdertrade_de_refresh"] = _refresh_holdertrade_de(db, task_id)
                 result["late_repick"] = asyncio.run(_late_repair_repick(db, task_id))
                 lr = result["late_repick"]
                 if lr.get("status") == "completed" and lr.get("recommendation"):

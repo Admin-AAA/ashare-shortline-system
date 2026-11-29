@@ -680,9 +680,11 @@ FILE_DATASETS: list[dict[str, Any]] = [
     {"key": "file:midterm/events/holdertrade_in", "label": "增持事件 parquet", "mode": "event",
      "glob": "midterm/events/holdertrade_in_20[0-9][0-9].parquet", "cols": ("ann_date",), "event_days": (7, 21), "max": YELLOW,
      "impact": "研究用（线上大股东增减持读数据库快照）"},
-    {"key": "file:midterm/events/holdertrade_de", "label": "减持事件 parquet", "mode": "event",
-     "glob": "midterm/events/holdertrade_de_20[0-9][0-9].parquet", "cols": ("ann_date",), "event_days": (7, 21), "max": YELLOW,
-     "impact": "研究用（线上大股东增减持读数据库快照）"},
+    # L-252：线上 mid-reduce-dip 读当天减持公告，21:00 晚间补数 holdertrade_de_refresh 增量写入；
+    # 2022-04 起每个交易日都有减持公告，按交易日滞后判（滞后 1 黄、≥2 红）。
+    {"key": "file:midterm/events/holdertrade_de", "label": "减持事件 parquet（线上减持先跌策略读取）", "mode": "daily",
+     "glob": "midterm/events/holdertrade_de_20[0-9][0-9].parquet", "cols": ("ann_date",), "max": RED,
+     "impact": "线上中线 大比例减持×公告前已跌（mid-reduce-dip）；当天没入库则当天不出票"},
 ]
 DIR_DATASETS: list[dict[str, Any]] = [
     {"key": "file:midterm/fina", "label": "逐股财务指标 parquet 目录", "dir": "midterm/fina", "yellow_days": 45, "red_days": 120,
@@ -711,7 +713,6 @@ RESEARCH_ONLY_FILE_KEYS = frozenset({
     "file:research_cache/kpl_list",
     "file:research_cache/limit_list_d",
     "file:midterm/events/holdertrade_in",
-    "file:midterm/events/holdertrade_de",
     "file:midterm/forecast",
     "file:midterm/dividend",
     "file:midterm/holdernum",
