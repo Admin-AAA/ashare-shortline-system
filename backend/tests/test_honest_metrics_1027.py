@@ -135,7 +135,7 @@ def test_daily_output_red_when_short_strategy_missing(monkeypatch):
 
     from app.services import midterm_service as ms
 
-    monkeypatch.setattr(doc, "expected_short_strategies", lambda db: ["a", "b"])
+    monkeypatch.setattr(doc, "expected_short_strategies", lambda db, trade_date=None: ["a", "b"])
     monkeypatch.setattr(doc, "_live_short_runs", lambda db, d: {"a": {"run_id": "r1", "recommended_count": 0}})
     all_ok = {sid: {"status": "no_signal"} for sid in ms.STRATEGIES}
     monkeypatch.setattr(doc, "_midlong_status", lambda d: {"status_file": True, "stored": all_ok})
@@ -301,7 +301,7 @@ def test_short_window_stats_lists_segments_separately(monkeypatch):
     from app.services import outcome_service as os_
     from app.services import rolling_r12 as rr
 
-    monkeypatch.setattr(doc, "expected_short_strategies", lambda db: ["s1"])
+    monkeypatch.setattr(doc, "expected_short_strategies", lambda db, trade_date=None: ["s1"])
     seen = []
 
     from types import SimpleNamespace

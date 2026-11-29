@@ -38,11 +38,30 @@ LATE_DATA_STRATEGIES: dict[str, str] = {"mid-block-trade-premium": "大宗交易
 LATE_DATA_READY_TIME = _dt.time(8, 30)
 
 
-def expected_short_strategies(db) -> list[str]:
+def expected_short_strategies(db, trade_date: str | None = None) -> list[str]:
+    """参与每日独立运行的短线策略。
+
+    trade_date 给定时只保留该交易日当天及之前已安装的策略：新策略装在上一个交易日晚间出票之后，
+    不可能对那个交易日产生实盘出票，纳入期望集合会把它永久判成「缺实盘出票」的红项。
+    installed_at 库内为 UTC naive，换北京日期再与信号日比较（信号日的实盘出票时段按北京时间）。
+    """
     from app.models.strategy import SkillRegistry
     from app.services.standalone_strategies import standalone_strategy_ids
 
-    return standalone_strategy_ids(db.scalars(select(SkillRegistry)).all())
+    skills = db.scalars(select(SkillRegistry)).all()
+    ids = standalone_strategy_ids(skills)
+    if trade_date is None:
+        return ids
+    cutoff = _dt.date.fromisoformat(str(trade_date)[:10])
+    installed_on: dict[str, _dt.date] = {}
+    for s in skills:
+        sid = str(getattr(s, "skill_id", "") or "")
+        ts = getattr(s, "installed_at", None)
+        if sid and isinstance(ts, _dt.datetime):
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=_dt.timezone.utc)
+            installed_on[sid] = ts.astimezone(CN_TZ).date()
+    return [sid for sid in ids if sid not in installed_on or installed_on[sid] <= cutoff]
 
 
 def _live_short_runs(db, trade_date: str) -> dict[str, dict[str, Any]]:
@@ -118,7 +137,7 @@ def daily_output_status(db, trade_date: str, now: _dt.datetime | None = None) ->
     from app.services.strategy_data_readiness import blocked_on
 
     now = now or _dt.datetime.now(CN_TZ).replace(tzinfo=None)
-    expected = expected_short_strategies(db)
+    expected = expected_short_strategies(db, trade_date)
     done = _live_short_runs(db, trade_date)
     short_missing = sorted(set(expected) - set(done))
     mid = classify_midlong(_midlong_status(trade_date)["stored"], trade_date, now, list(ms.STRATEGIES))

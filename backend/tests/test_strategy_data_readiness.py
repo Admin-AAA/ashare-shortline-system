@@ -173,7 +173,7 @@ def test_daily_output_reports_data_not_ready_reason(monkeypatch, tmp_path):
     monkeypatch.setattr(sdr, "STORE_DIR", tmp_path)
     sdr.record("2026-10-26", {"b": {"ready": False, "reason": "缺数据：资金流向 最新 10-23，应为 10-26"},
                               "mid-dividend-increase": {"ready": False, "reason": "缺数据：日K行情 最新 10-23，应为 10-26"}})
-    monkeypatch.setattr(doc, "expected_short_strategies", lambda db: ["a", "b"])
+    monkeypatch.setattr(doc, "expected_short_strategies", lambda db, trade_date=None: ["a", "b"])
     monkeypatch.setattr(doc, "_live_short_runs", lambda db, d: {"a": {"run_id": "r1", "recommended_count": 0}})
     stored = {sid: {"status": "no_signal"} for sid in ms.STRATEGIES}
     stored["mid-dividend-increase"] = {"status": "data_not_ready"}

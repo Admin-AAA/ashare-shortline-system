@@ -69,7 +69,7 @@ def only_previous_day_output(monkeypatch):
 
     runs = {PREV: {"a": {"run_id": "r1", "recommended_count": 2}, "b": {"run_id": "r2", "recommended_count": 0}}}
     status = {PREV: {sid: {"status": "no_signal"} for sid in ms.STRATEGIES}}
-    monkeypatch.setattr(doc, "expected_short_strategies", lambda db: ["a", "b"])
+    monkeypatch.setattr(doc, "expected_short_strategies", lambda db, trade_date=None: ["a", "b"])
     monkeypatch.setattr(doc, "_live_short_runs", lambda db, d: runs.get(d, {}))
     monkeypatch.setattr(doc, "_midlong_status", lambda d: {"status_file": d in status, "stored": status.get(d, {})})
     monkeypatch.setattr("app.services.strategy_data_readiness.blocked_on", lambda d: {})
@@ -83,6 +83,34 @@ def test_daily_output_not_red_while_2130_pipeline_pending(only_previous_day_outp
     item = dqm.check_daily_output(None, OPEN_DAYS, now)
     assert item["severity"] == dqm.GREEN
     assert item["latest"] == PREV
+
+
+def test_expected_short_strategies_excludes_strategy_installed_after_trade_date():
+    """2026-11-28 23:03（北京）才装上的新策略不应对 11-27 产生实盘出票，否则永远判红。"""
+    from types import SimpleNamespace
+
+    class FakeCursor:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def all(self):
+            return self._rows
+
+    class FakeDb:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def scalars(self, _stmt):
+            return FakeCursor(self._rows)
+
+    old = SimpleNamespace(skill_id="old", enabled=True,
+                          installed_at=dt.datetime(2026, 11, 20, 3, 0))  # UTC naive
+    new = SimpleNamespace(skill_id="new", enabled=True,
+                          installed_at=dt.datetime(2026, 11, 28, 15, 3))  # UTC → 北京 11-28 23:03
+    db = FakeDb([old, new])
+    assert doc.expected_short_strategies(db, "2026-11-27") == ["old"]
+    assert doc.expected_short_strategies(db, "2026-11-28") == ["new", "old"]
+    assert doc.expected_short_strategies(db) == ["new", "old"]  # 不给日期 = 当前现役全部
 
 
 def test_daily_output_red_after_deadline_when_today_missing(only_previous_day_output):

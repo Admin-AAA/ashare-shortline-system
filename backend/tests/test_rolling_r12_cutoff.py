@@ -43,7 +43,7 @@ def test_short_trades_sold_after_cutoff_excluded_from_verdict(monkeypatch):
     from app.services import daily_output_check as doc
     from app.services import outcome_service as os_
 
-    monkeypatch.setattr(doc, "expected_short_strategies", lambda db: ["s1"])
+    monkeypatch.setattr(doc, "expected_short_strategies", lambda db, trade_date=None: ["s1"])
     monkeypatch.setattr(rr, "short_replay_coverage_end", lambda db: ("2026-10-16", "data"))
 
     def row(ret, exit_date, label="success", triggered=True):
