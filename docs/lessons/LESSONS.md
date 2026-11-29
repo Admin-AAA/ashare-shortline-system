@@ -2497,6 +2497,8 @@ W3 45/**64.44%**/**PF2.158**/Σ+84.6/**MDD−7.16** —— 三窗仍全部达标
   - 对照与敏感性（`s4_n3.py`）：不要求先跌的同类减持 5270 笔超额合计 −3207，三段全负；先跌 5/10/15/20% 四档超额合计 +948/+1515/+2086/+1577，跌得越深每笔越高。持有人类型拆开：公司股东 +1059、个人/高管 +846（`s10_n3_robust.py`）。
   - 风险：胜率 44%，超额中位 −1.41，最差一笔净 −51%；2026 段绝对净合计 −255（超额 +226，只是跌得比市场少）。§282 绝对收益卡不达标（2a_pf、2b_mdd、3a_phases），如实保留。
   - 数据时效风险：信号推后 1 个交易日（假设减持公告次日才入库）超额合计 +1078、剩余超额 +0.35 [−0.20,+0.96] 区间跨 0，比当晚可见时弱三成。
+  - 上线后生产回补（replay，2026-08-26～11-27，45 个批次 118 只，已平仓 92 只）与重建逐笔完全是同一批票，净收益逐笔差 <0.5pp（合计差 18.4 = 92 笔 × 0.20 费用口径），超额合计都是 −330.5（每笔 −3.59）。重建里 2026 年独有超额 +226 = 1 月～8 月 25 日 +557 加 8 月 26 日以后 −331；回补正好只覆盖最差的一段（`output/mid-gain-20261129/deploy/cmp_replay.py`）。
+  - 研究段补数（2026-11-29）：`backend/data/midterm/fullhist_research_trades.parquet` 原来没有这条策略，`goal_metrics` 第三项只用 3 个月回补判它 fail。追加 `output/mid-gain-20261129/n3_prod_held1.parquet` 的 2022-04-01～2025-09-30 段 1288 行（列与现有行相同：strategy_id、signal_date、code、net 已扣 0.07%、bench 为 EWALL.A 同持有期扣 0.07%；19216 → 20504 行，原文件备份为同目录 `.bak_20261129`，脚本 `deploy/append_research.py`）。补后独有 1368 笔（研究段 1276、生产段 92），净合计 +2573，超额合计 +643（每笔 +0.47），判 pass。2025-10-20～2026-08-25 的生产段由 replay 回补补齐，不用研究重建代替。
   - 账户（每票一份，`s11_n3_account.py`）：超额合计 +4494 → +5844，净合计 +11668 → +15687，每笔超额 +0.99 → +0.91，逐月为正 31/56 → 30/56；其余现役独有变化都在 ±15 以内，mid-unlock-dip +165 → +123。
   - 退役策略只加「信号日前 20 日已跌 ≥10%」（`s3_retired_dip.py`，既有逐笔子集）：没有一条同时满足超额合计为正、三段全正、剩余超额区间不跨 0。预告类（beat/slight/preincrease/turnaround）先跌子集超额为正但剩余 −0.40～+1.26 且区间都跨 0，收益来自深跌反弹本身；财报类（fina-exp、fa-turn、earnings-accel、turn-days）先跌子集更差。mid-repurchase-plan 先跌子集 83 笔 +298，但只有生产段、研究段 0 笔，无法判全期。
   - 现役 mid-forecast-preincrease-vol 独有笔中信号日收跌 ≤−3% 的 80 笔超额 −221（`s7_dropday.py`）；全市场对照（`s8_drop_ctrl.py`）里放量且收跌 ≤−3% 的票反而比其余放量票好（−0.93 vs −1.43，同月更差 29/55），只在预增事件池内更差（23/28 个月）。按生产规则重建该策略再加阈值（`s9_fzgvol_rebuild.py`），重建 1034 笔与真实 557 笔只共同 540 笔，基线对不上，结论不可用。
@@ -2505,5 +2507,7 @@ W3 45/**64.44%**/**PF2.158**/Σ+84.6/**MDD−7.16** —— 三窗仍全部达标
   - **(b) 退役策略「只加先跌条件」不能转正：先跌子集的超额是深跌反弹，扣同跌幅对照后区间跨 0；不再对其余退役事件策略逐条加先跌条件重测。**
   - **(c) 现役策略剔除负子集前，必须先用生产规则重建该策略并与真实逐笔对齐（共同笔 ≥95%）；对不上时只记观察项。**
   - **(d) L-221(a) 的「重叠 <20%」按同日同票计。它要防的是新策略只是现役的并集或子集，看同票重叠就够了；按信号日计时现役日频事件策略之间普遍 >85%，不能用作门槛。**
+  - **(e) 2027-01 底复核 mid-reduce-dip：2026-08 之后（生产 replay + live）的独有超额合计仍为负、且按信号日聚类的 95% 区间不跨 0，即退役。**
+  - **(f) 新策略上线时，研究段逐笔必须同时并入 `fullhist_research_trades.parquet`，否则 `goal_metrics` 只按上线回补的几个月判全期。**
 - 吸收位置：`backend/app/services/midterm_service.py`（`STRATEGIES["mid-reduce-dip"]`、`reduce_dip_candidates`、`generate_picks` 分支、`annotate_pick`、`NON_SUE_CULL_PROTECTED`）、`backend/app/services/holdertrade_de_refresh.py` + `scheduler_service._refresh_holdertrade_de`（21:00 晚间补数后、补跑出票前）、`backend/app/services/strategy_data_readiness.py`（`holdertrade_de` 依赖）、`backend/app/services/data_quality_monitor.py`（减持事件 parquet 改为线上日频巡检）、`backend/scripts/midterm/reduce_dip_onboard_metrics.py`、`backend/app/services/midterm_backtest_metrics.json`、`backend/tests/test_midterm_reduce_dip.py`、`README.md`、`CLAUDE.md`。
 - 相关：L-241、L-242、L-244、L-250、L-231（回避过滤方向不变）、L-220。
