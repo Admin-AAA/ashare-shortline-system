@@ -1,7 +1,8 @@
-"""股东减持事件 data/midterm/events/holdertrade_de_<年>.parquet 的每晚增量刷新（L-252 mid-reduce-dip 读它出票）。
+"""股东减持事件 data/midterm/events/holdertrade_de_<年>.parquet 的每晚增量刷新（L-252）。
 
 为什么：这批文件原来只由 scripts/midterm/backfill_longterm.py events_de 一次性回填，之后只有开机自愈在滞后 >3 天时补拉，
-mid-reduce-dip 上线后当天公告必须在 21:30 出票前入库（推后 1 个交易日超额少约三成，L-252）。
+mid-reduce-dip 依赖当天公告在 21:30 出票前入库（推后 1 个交易日超额少约三成，L-252）。它 2026-11-29 起暂停日频，
+拉取照常：减持类研究与 2027-01 底复核都要用这份数据。
 
 怎么刷：经数据网关 stk_holdertrade(trade_type=DE, start_date, end_date) 拉最近 LOOKBACK_DAYS 个自然日（每晚 1 次调用；
 行数接近单页上限时对半拆窗口，拆开的请求之间限速），按 KEY_COLS 去重后并入对应年份文件，写临时文件再 os.replace。
@@ -92,7 +93,7 @@ def refresh(trade_date: str, is_open_day: bool, events_dir: Path = EVENTS_DIR,
     df = _fetch(s, e)
     if df is None:
         emit_alert("holdertrade_de_refresh_failed", trade_date,
-                   f"{trade_date} 股东减持事件经网关增量拉取失败（{s}-{e}），mid-reduce-dip 当天不出票")
+                   f"{trade_date} 股东减持事件经网关增量拉取失败（{s}-{e}）")
         return {"status": "failed", "window": f"{s}-{e}", "seconds": round(time.monotonic() - t0, 1)}
     today_rows = int((df["ann_date"].astype(str).str.replace("-", "").str[:8] == e).sum()) if len(df) else 0
     added = merge_into_year_files(df, events_dir) if len(df) else {}
@@ -102,5 +103,5 @@ def refresh(trade_date: str, is_open_day: bool, events_dir: Path = EVENTS_DIR,
         out["status"] = "empty"
         emit_alert("holdertrade_de_refresh_empty", trade_date,
                    f"{trade_date} 是交易日，但股东减持事件拉回当天公告 0 行（窗口 {s}-{e} 共 {len(df)} 行）；"
-                   "2022-04 起每个交易日都有减持公告，可能是上游未发布或取数异常，mid-reduce-dip 当天不出票")
+                   "2022-04 起每个交易日都有减持公告，可能是上游未发布或取数异常")
     return out

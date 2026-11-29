@@ -1,5 +1,6 @@
-"""L-252 mid-reduce-dip：减持窗口与合计、比例与先跌门槛、持有人类型、北交所/已持有剔除、排序、每日前 5、
-注册与指标卡、数据就绪闸门、巡检滞后、21:00 增量拉取（合并去重、失败与工作日 0 行告警）。不连库（假 db）。"""
+"""L-252 mid-reduce-dip（2026-11-29 起暂停日频）：减持窗口与合计、比例与先跌门槛、持有人类型、北交所/已持有剔除、
+排序、每日前 5、退出日频后不进现役/每日出票/goal_metrics、指标卡、数据就绪闸门、巡检滞后、21:00 增量拉取
+（合并去重、失败与工作日 0 行告警）。不连库（假 db）。"""
 import json
 
 import pandas as pd
@@ -97,6 +98,8 @@ def test_generate_picks_excludes_held_and_caps_at_five(patched, monkeypatch):
     monkeypatch.setattr(ms, "_held_codes", lambda db, sid, as_of: {"600008"})
     monkeypatch.setattr(ms, "check_daily_basic_staleness", lambda db, as_of: None)
     monkeypatch.setattr("app.services.daily_pick_cap.daily_pick_cap", lambda: 5)
+    # 已退出日频：只验证复核恢复时的出票分支，临时放回 STRATEGIES
+    monkeypatch.setitem(ms.STRATEGIES, "mid-reduce-dip", ms.RETIRED_STRATEGIES["mid-reduce-dip"])
     res = ms.generate_picks(FakeDB(), AS_OF, strategy_ids=["mid-reduce-dip"], apply_daily_cap=True)
     assert res["mid-reduce-dip"] == 5
     doc = json.loads((patched / "picks" / f"{AS_OF}_mid-reduce-dip.json").read_text())
@@ -105,9 +108,15 @@ def test_generate_picks_excludes_held_and_caps_at_five(patched, monkeypatch):
     assert doc["daily_cap"]["kept_count"] == 5 and doc["daily_cap"]["truncated_codes"] == ["600000"]
 
 
-def test_registered_live_with_card_and_reason():
-    assert "mid-reduce-dip" in ms.STRATEGIES and "mid-reduce-dip" in ms.NON_SUE_CULL_PROTECTED
-    meta = ms.STRATEGIES["mid-reduce-dip"]
+def test_paused_from_daily_keeps_definition_card_and_reason(tmp_path, monkeypatch):
+    """用户 2026-11-29 决定暂停日频（L-252）：不在现役与每日出票里，定义、指标卡、退出理由保留。"""
+    assert "mid-reduce-dip" not in ms.STRATEGIES and "mid-reduce-dip" not in ms.NON_SUE_CULL_PROTECTED
+    assert "mid-reduce-dip" in ms.NON_SUE_NEAR_DUP_DEMOTE_REASONS
+    assert "暂停日频" in ms.NON_SUE_NEAR_DUP_DEMOTE_REASONS["mid-reduce-dip"]
+    assert "mid-reduce-dip" not in {s["id"] for s in ms.strategies_overview("mid", db=None)}
+    monkeypatch.setattr(ms, "OUT_DIR", tmp_path / "picks")
+    assert ms.generate_picks(None, AS_OF, strategy_ids=["mid-reduce-dip"]) == {}
+    meta = ms.RETIRED_STRATEGIES["mid-reduce-dip"]
     assert (meta["kind"], meta["min_reduce_ratio"], meta["max_r20"], meta["hold_days"], meta["schedule"]) == \
         ("reduce_dip", 1.0, -0.10, 20, "daily")
     q = json.loads(ms.METRICS_FILE.read_text())["mid-reduce-dip"]["quality"]
@@ -115,6 +124,21 @@ def test_registered_live_with_card_and_reason():
     p = ms.annotate_pick("mid-reduce-dip", {"code": "600001", "ann_date": "2026-11-16", "reduce_ratio": 1.5, "r20": -0.2})
     assert p["rule_score"] == 1.5 and p["rule_score_better"] == "higher"
     assert "减持" in p["selection_reason"] and "-20.00%" in p["selection_reason"]
+
+
+def test_paused_strategy_not_expected_in_daily_output_or_goal_metrics():
+    from app.services import daily_output_check as doc
+    from app.services import goal_metrics as gm
+
+    assert "mid-reduce-dip" not in doc.expected_midlong_strategies()
+    assert "mid-reduce-dip" not in doc.expected_midlong_strategies("2026-11-30")
+    live = [s for s, m in ms.STRATEGIES.items() if m["horizon"] == "mid"]
+    rows = [{"strategy_id": "mid-reduce-dip", "signal_date": "2026-09-01", "code": "600001", "status": "closed",
+             "ret": -10.0, "bench_ret": -1.0, "origin": "replay"}]
+    g = gm.compute(rows, live, today=__import__("datetime").date(2026, 11, 29),
+                   research_rows=[{"strategy_id": "mid-reduce-dip", "signal_date": "2023-01-03", "code": "600001",
+                                   "net": 1.0, "bench": 0.0}])
+    assert "mid-reduce-dip" not in {p["strategy_id"] for p in g["per_strategy"]} and g["dedup_n"] == 0
 
 
 def test_readiness_blocks_when_today_not_ingested(tmp_path):
@@ -129,7 +153,8 @@ def test_readiness_blocks_when_today_not_ingested(tmp_path):
 
 def test_inspection_reports_lag(tmp_path):
     spec = next(s for s in dq.FILE_DATASETS if s["key"] == "file:midterm/events/holdertrade_de")
-    assert spec["mode"] == "daily" and spec["max"] == dq.RED
+    # 暂停日频后没有线上策略读它：仍按交易日查每晚拉取有没有停（计入健康分），最高报黄
+    assert spec["mode"] == "daily" and spec["max"] == dq.YELLOW
     assert spec["key"] not in dq.RESEARCH_ONLY_FILE_KEYS
     (tmp_path / "midterm" / "events").mkdir(parents=True)
     open_days = ["2026-11-12", "2026-11-13", "2026-11-16", "2026-11-17"]
@@ -138,7 +163,7 @@ def test_inspection_reports_lag(tmp_path):
     _write(tmp_path / "midterm" / "events", [_row("600001", "20261116", "甲", "P", 1.0)])
     assert dq.check_file_dataset(spec, open_days, "2026-11-17", base=tmp_path)["severity"] == dq.YELLOW
     _write(tmp_path / "midterm" / "events", [_row("600001", "20261113", "甲", "P", 1.0)])
-    assert dq.check_file_dataset(spec, open_days, "2026-11-17", base=tmp_path)["severity"] == dq.RED
+    assert dq.check_file_dataset(spec, open_days, "2026-11-17", base=tmp_path)["severity"] == dq.YELLOW
 
 
 @pytest.fixture

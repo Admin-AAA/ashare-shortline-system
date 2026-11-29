@@ -71,7 +71,7 @@
 - 历史分钟 `bar.minute` 链：Baostock → Tushare `stk_mins`（Promax 门禁：HTTP 202 视为生成中并回退；200 响应须通过整分钟/交易时段/时间唯一性校验）→ 新浪/腾讯备份（默认关闭）。
 - 新闻公告：`news_sources` 默认 tushare,eastmoney；公告补数走东方财富/巨潮；同花顺快讯是市场级，不并入个股新闻链。
 - 概念成分股：Tushare `ths_member`；筹码分布：`cyq_perf`；板块广度：同花顺。
-- 股东减持：`stk_holdertrade(trade_type=DE)` 每晚 21:00 补数后、出票前按公告日窗口增量写 `data/midterm/events/holdertrade_de_<年>.parquet`（`holdertrade_de_refresh.py`），mid-reduce-dip 读它；失败或交易日 0 行告警。
+- 股东减持：`stk_holdertrade(trade_type=DE)` 每晚 21:00 补数后、出票前按公告日窗口增量写 `data/midterm/events/holdertrade_de_<年>.parquet`（`holdertrade_de_refresh.py`），mid-reduce-dip 读它（2026-11-29 起暂停日频，拉取照常）；失败或交易日 0 行告警。
 - 小石（xiaoshi）2026-11-15 永久退役，`datasource/retired.py` 统一判定，不要重新接入。
 - hk_hold 北向持股 2024-08 以后已停止披露，上游返回港股数据，不可恢复。
 

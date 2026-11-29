@@ -175,8 +175,9 @@ def test_non_sue_near_dup_cull_leaves_champions(tmp_path, monkeypatch):
                   "mid-earnings-accel-vol", "mid-ea-td-vol"}
     restored = {"mid-repurchase-incentive-dip", "mid-earnings-accel-dip", "mid-dividend-increase-vol",
                 "mid-forecast-preincrease-vol", "mid-smallcap-dividend-weekly"}
-    assert len(demoted) == 32 and len(champs) == 2
-    assert excess_cut <= demoted
+    # 2026-11-29 用户决定 mid-reduce-dip 暂停日频（L-252）：32 → 33
+    assert len(demoted) == 33 and len(champs) == 2
+    assert excess_cut <= demoted and "mid-reduce-dip" in demoted
     assert {"mid-ea-cas-vol", "mid-turn-days-vol", "mid-earnings-accel", "mid-fina-exp-drop",
             "mid-repurchase-plan", "mid-forecast-preincrease", "mid-tad-vol", "mid-etd-vol",
             "mid-incentive-vol", "mid-forecast-beat-underreact"} <= demoted
@@ -202,8 +203,8 @@ def test_non_sue_near_dup_cull_leaves_champions(tmp_path, monkeypatch):
     # 2026-11-28 推票覆盖去重：推的票 ≥95% 已被其余现役推过的 9 条按重复退役（L-246）：44 → 35。
     # 2026-11-28 第二轮：SUE 基线 mid-sue-accel-vol 与持 5 日的 mid-repurchase-underreact 按重复退役（L-247）：35 → 33。
     # 2026-11-28 用户定「超额为正才留」：全期独有信号超额合计为负的 16 条迭代退出（L-250）：33 → 17。
-    # 2026-11-29 新增 mid-reduce-dip（大比例减持×公告前已跌，L-252）：17 → 18。
-    assert len(live_mid) == 18
+    # 2026-11-29 新增 mid-reduce-dip（L-252）后同日由用户决定暂停日频，仍是 17。
+    assert len(live_mid) == 17
     assert restored <= live_mid
     assert live_mid & sue == sue
     overview = {s["id"] for s in ms.strategies_overview("mid", db=None)}

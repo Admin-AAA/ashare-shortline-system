@@ -39,7 +39,8 @@ LATE_DATA_READY_TIME = _dt.time(8, 30)
 # 新上线的中长线策略上线日（北京日期）。midterm_service.STRATEGIES 里没有安装时间，只有代码里登记；
 # 新策略上线前不存在，对它上线前交易日判「缺运行记录」是误报（同短线 expected_short_strategies 按 installed_at 过滤）。
 # 新增策略上线时把上线日登记到这里。
-MIDLONG_LIVE_SINCE: dict[str, str] = {"mid-reduce-dip": "2026-11-29"}
+# 只登记现役策略（退出日频的从这里删掉，test_midlong_live_since_only_lists_live_strategies 校验）。
+MIDLONG_LIVE_SINCE: dict[str, str] = {}
 
 
 def expected_midlong_strategies(trade_date: str | None = None) -> list[str]:

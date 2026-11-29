@@ -2486,9 +2486,10 @@ W3 45/**64.44%**/**PF2.158**/Σ+84.6/**MDD−7.16** —— 三窗仍全部达标
 - 吸收位置：`backend/research_skills/research-platform-breakout/`（上线时移入 `backend/skills/`）、`output/healthcheck-20261126/goal_loop_state.md`。
 - 相关：L-225（短线回放与实盘分段口径）、L-236(a)（去掉超额最高 3 个信号日）、L-250（超额门槛）。
 
-## L-252 新中线 mid-reduce-dip「大比例减持公告 × 公告前已跌」：相对现役 17 条全期独有扣费超额 +1350、三段与分年全正，上线（17→18）；退役策略加先跌条件、预增放量剔除信号日大跌两个方向不成立
+## L-252 新中线 mid-reduce-dip「大比例减持公告 × 公告前已跌」：全期独有扣费超额为正，但最近 3 个月连续大亏，用户决定暂停日频，2027-01 底复核；退役策略加先跌条件、预增放量剔除信号日大跌两个方向不成立
 
-- 状态：encoded（DECISION，2026-11-29 上线，team-lead 批准）。
+- 状态：encoded（DECISION，2026-11-29 上线后同日暂停日频，现役仍为 17 条）。
+- 用户 2026-11-29 决定暂停日频：生产回补扩到 2025-10-20 后，全期独有 1842 笔（研究段 1276、生产段 566），超额合计 +1378.8，仍过 L-250 门槛；但 2026-08-26 起 92 笔胜率 20%、每笔净 −10.58%、每笔超额 −3.59%（2025-10-20～2026-08-25 的 478 笔胜率 54%、每笔净 +2.80%、每笔超额 +1.63%）。最近一段亏得太深，先不出票。做法同 L-250(d)：移进 `NON_SUE_NEAR_DUP_DEMOTE_REASONS`，不进现役、每日出票和 `goal_metrics`；定义、指标卡、研究段逐笔与历史批次保留（按策略 id 仍能查），晚间减持事件增量拉取照常。是否恢复按规则 (e) 在 2027-01 底判断。
 - 适用：中线新增独有信号；退役策略能否只改入场条件转正；现役事件策略的负超额子集剔除。
 - 口径（`output/mid-gain-20261129/`）：`build.py` 生成 `all.parquet`，研究段 `backend/data/midterm/fullhist_research_trades.parquet`（2022-04～2025-09）+ 生产结算（2025-10 起，去掉 historical_replay），与 `goal_metrics` 第三项相同；现役 17 条复算与 L-250 终点逐条一致（账户去重 4555 笔，超额合计 +4494）。候选结算用 `output/mid-newsignal-20261127/ev.py`（复刻 `_realize_rows`，0.07% 费），基准 EWALL.A 同信号日同持有期同成本。独有 = 同日同票不在现役 17 条生产逐笔里（L-244）。剩余超额 = 每笔减去同信号日、前 20 日涨跌 ±5pp 内全部流动股的平均超额（L-242）。区间按信号日聚类自助 95%。
 - 证据：
@@ -2507,7 +2508,7 @@ W3 45/**64.44%**/**PF2.158**/Σ+84.6/**MDD−7.16** —— 三窗仍全部达标
   - **(b) 退役策略「只加先跌条件」不能转正：先跌子集的超额是深跌反弹，扣同跌幅对照后区间跨 0；不再对其余退役事件策略逐条加先跌条件重测。**
   - **(c) 现役策略剔除负子集前，必须先用生产规则重建该策略并与真实逐笔对齐（共同笔 ≥95%）；对不上时只记观察项。**
   - **(d) L-221(a) 的「重叠 <20%」按同日同票计。它要防的是新策略只是现役的并集或子集，看同票重叠就够了；按信号日计时现役日频事件策略之间普遍 >85%，不能用作门槛。**
-  - **(e) 2027-01 底复核 mid-reduce-dip：2026-08 之后（生产 replay + live）的独有超额合计仍为负、且按信号日聚类的 95% 区间不跨 0，即退役。**
+  - **(e) 2027-01 底复核 mid-reduce-dip（暂停期间按 replay 回补现行规则的出票）：2026-08 之后的独有超额合计仍为负、且按信号日聚类的 95% 区间不跨 0，即正式退役；转正才恢复日频。**
   - **(f) 新策略上线时，研究段逐笔必须同时并入 `fullhist_research_trades.parquet`，否则 `goal_metrics` 只按上线回补的几个月判全期。**
 - 吸收位置：`backend/app/services/midterm_service.py`（`STRATEGIES["mid-reduce-dip"]`、`reduce_dip_candidates`、`generate_picks` 分支、`annotate_pick`、`NON_SUE_CULL_PROTECTED`）、`backend/app/services/holdertrade_de_refresh.py` + `scheduler_service._refresh_holdertrade_de`（21:00 晚间补数后、补跑出票前）、`backend/app/services/strategy_data_readiness.py`（`holdertrade_de` 依赖）、`backend/app/services/data_quality_monitor.py`（减持事件 parquet 改为线上日频巡检）、`backend/scripts/midterm/reduce_dip_onboard_metrics.py`、`backend/app/services/midterm_backtest_metrics.json`、`backend/tests/test_midterm_reduce_dip.py`、`README.md`、`CLAUDE.md`。
 - 相关：L-241、L-242、L-244、L-250、L-231（回避过滤方向不变）、L-220。

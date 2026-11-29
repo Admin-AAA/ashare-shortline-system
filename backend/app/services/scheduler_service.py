@@ -490,7 +490,7 @@ def _refresh_qvix(task_id: str) -> dict[str, Any]:
 
 
 def _refresh_holdertrade_de(db, task_id: str) -> dict[str, Any]:
-    """21:00 晚间补数后、出票前增量拉股东减持事件（mid-reduce-dip 读它，L-252）；非致命，失败与工作日 0 行都告警。"""
+    """21:00 晚间补数后、出票前增量拉股东减持事件（L-252；mid-reduce-dip 暂停日频，复核与研究仍要用）；非致命，失败与工作日 0 行都告警。"""
     trade_date = ""
     try:
         trade_date = str(_latest_allowed_bar_date())[:10]
@@ -1291,7 +1291,7 @@ def _execute_task(
                 # 在 QVIX 缺数时静默降级成仅价格门。独立的 21:10 定时任务晚于这里的出票，
                 # 只靠它当日出票永远读不到当日 QVIX。非致命，失败只告警不改补数任务状态。
                 result["qvix_refresh"] = _refresh_qvix(task_id)
-                # 股东减持事件同理要排在出票之前：mid-reduce-dip 读当天减持公告（L-252）。
+                # 股东减持事件排在出票之前：mid-reduce-dip 恢复日频时读当天减持公告（L-252）。
                 result["holdertrade_de_refresh"] = _refresh_holdertrade_de(db, task_id)
                 result["late_repick"] = asyncio.run(_late_repair_repick(db, task_id))
                 lr = result["late_repick"]

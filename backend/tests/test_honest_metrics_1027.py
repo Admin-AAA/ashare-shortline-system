@@ -261,16 +261,17 @@ def test_block_trade_pending_until_next_morning():
 
 
 def test_expected_midlong_excludes_strategy_live_after_trade_date(monkeypatch):
-    """2026-11-29 才上线的 mid-reduce-dip 不应对 11-27 判「缺运行记录」。"""
+    """上线日登记在 MIDLONG_LIVE_SINCE 的新策略，不应对上线前交易日判「缺运行记录」。"""
     from app.services import daily_output_check as doc
 
-    assert "mid-reduce-dip" in doc.expected_midlong_strategies()  # 不给日期 = 当前现役全部
-    assert "mid-reduce-dip" not in doc.expected_midlong_strategies("2026-11-27")
-    assert "mid-reduce-dip" in doc.expected_midlong_strategies("2026-11-29")
+    monkeypatch.setattr(doc, "MIDLONG_LIVE_SINCE", {"mid-unlock-dip": "2026-11-29"})
+    assert "mid-unlock-dip" in doc.expected_midlong_strategies()  # 不给日期 = 当前现役全部
+    assert "mid-unlock-dip" not in doc.expected_midlong_strategies("2026-11-27")
+    assert "mid-unlock-dip" in doc.expected_midlong_strategies("2026-11-29")
     # 一个早已在线的策略在任何日期都在
     assert "mid-small-cap-weekly" in doc.expected_midlong_strategies("2026-01-02")
 
-    # 端到端：11-27 状态文件缺 mid-reduce-dip 不算失败，其它在线的缺了照常算
+    # 端到端：11-27 状态文件缺 mid-unlock-dip 不算失败，其它在线的缺了照常算
     monkeypatch.setattr(doc, "expected_short_strategies", lambda db, trade_date=None: [])
     monkeypatch.setattr(doc, "_live_short_runs", lambda db, d: {})
     stored = {sid: {"status": "no_signal"} for sid in doc.expected_midlong_strategies("2026-11-27")}
@@ -278,6 +279,15 @@ def test_expected_midlong_excludes_strategy_live_after_trade_date(monkeypatch):
     monkeypatch.setattr("app.services.strategy_data_readiness.blocked_on", lambda d: {})
     st = doc.daily_output_status(None, "2026-11-27", now=dt.datetime(2026, 11, 29, 9, 0))
     assert st["ok"] and st["midlong_missing"] == []
+
+
+def test_midlong_live_since_only_lists_live_strategies():
+    """退出日频的策略（如 2026-11-29 暂停的 mid-reduce-dip，L-252）不得留在上线日登记里，巡检不再期望它出票。"""
+    from app.services import daily_output_check as doc
+    from app.services import midterm_service as ms
+
+    assert set(doc.MIDLONG_LIVE_SINCE) <= set(ms.STRATEGIES)
+    assert "mid-reduce-dip" not in doc.expected_midlong_strategies()
 
 
 def test_seal_fallback_not_cached_alerts_and_does_not_lock(monkeypatch):
