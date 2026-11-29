@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { describePoolRun, formatPoolRunTime, poolRunDate, summarizePoolRuns } from "../src/pages/poolRunView.ts";
+import { defaultPoolDate, describePoolRun, formatPoolRunTime, poolRunDate, summarizePoolRuns } from "../src/pages/poolRunView.ts";
 
 test("completed run with zero recommendations is a successful empty result", () => {
   assert.deepEqual(
@@ -57,6 +57,27 @@ test("daily summary keeps successful empty runs separate from failures", () => {
     ]),
     { total: 4, completed: 1, empty: 1, active: 1, failed: 1 },
   );
+});
+
+test("default date opens today when today already has a run", () => {
+  const runs = [{ trade_date: "2026-11-30" }, { trade_date: "2026-11-27" }];
+  assert.equal(defaultPoolDate("2026-11-30", "2026-11-30T08:00", runs), "2026-11-30");
+});
+
+test("before open with no run today, default to the prior batch still inside its buy window", () => {
+  // 周一 08:00：今天(11-30)还没跑，11-27 收盘选的票在 11-30 09:15 前仍可买 → 打开 11-27。
+  const runs = [{ trade_date: "2026-11-27" }];
+  assert.equal(defaultPoolDate("2026-11-30", "2026-11-30T08:00", runs), "2026-11-27");
+});
+
+test("after the buy deadline, default back to today", () => {
+  // 11-30 09:20 已过 09:15 买入截止，且今天还没有 run → 回到今天（显示尚未运行）。
+  const runs = [{ trade_date: "2026-11-27" }];
+  assert.equal(defaultPoolDate("2026-11-30", "2026-11-30T09:20", runs), "2026-11-30");
+});
+
+test("no runs at all defaults to today", () => {
+  assert.equal(defaultPoolDate("2026-11-30", "2026-11-30T08:00", []), "2026-11-30");
 });
 
 test("backend UTC timestamps (Z) render in Beijing time", () => {

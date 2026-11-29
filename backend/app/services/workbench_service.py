@@ -705,7 +705,24 @@ def dispatch_workbench_run(db: Session, run_id: str) -> None:
     _trigger_recommendation(normalized_run_id)
 
 
-def list_runs(db: Session, limit: int = 100, *, run_mode: str | None = None) -> list[dict[str, Any]]:
+def list_formal_signal_dates(db: Session, limit: int = 100) -> list[str]:
+    """有正式出票（run_mode=formal 且 evaluation_scope=live_forward）的信号日，倒序。
+    供「今日出票」日期导航：只用信号日，回放重建（执行日可能是任意一天）不会污染列表。"""
+    stmt = (
+        select(RecommendationRun.trade_date)
+        .where(
+            RecommendationRun.run_mode == "formal",
+            *live_forward_run_conditions(),
+        )
+        .distinct()
+        .order_by(RecommendationRun.trade_date.desc())
+        .limit(limit)
+    )
+    return [str(d) for d in db.scalars(stmt).all()]
+
+
+def list_runs(db: Session, limit: int = 100, *, run_mode: str | None = None,
+              trade_date: str | None = None) -> list[dict[str, Any]]:
     # 列表序列化（serialize_run_summary）只用标量列 + result_summary_json + selected_skills_json，
     # 不用 params_json/market_snapshot_json/request_json（每个几十~几百 KB）。
     # defer 这3个大字段避免 500 run 传输几十 MB JSON + ORM 实例化（list_runs 1.26s 主因）。
@@ -718,6 +735,10 @@ def list_runs(db: Session, limit: int = 100, *, run_mode: str | None = None) -> 
     stmt = select(RecommendationRun).options(*[defer(c) for c in _LIST_DEFERRED])
     if run_mode:
         stmt = stmt.where(RecommendationRun.run_mode == run_mode)
+    # 按信号日过滤：某交易日可能因历史回放重建执行了几百个 run（执行日=当天），
+    # 不按信号日筛会被执行时间倒序窗口挤出，真正的盘后出票反而看不到。
+    if trade_date:
+        stmt = stmt.where(RecommendationRun.trade_date == trade_date)
     stmt = stmt.order_by(RecommendationRun.started_at.desc()).limit(limit)
     runs = db.scalars(stmt).all()
     _auto_recover_stale_runs(db, runs)

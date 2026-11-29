@@ -25,7 +25,7 @@ import { useUrlRoute } from "../app/useUrlRoute";
 import { useRunsQuery } from "../api/queries/useRunQueries";
 import { useApi } from "../app/useApi";
 import { queryParam } from "../app/nav";
-import { describePoolRun, formatPoolRunTime, poolRunDate, summarizePoolRuns, type PoolRunKind } from "./poolRunView";
+import { defaultPoolDate, describePoolRun, formatPoolRunTime, poolRunDate, summarizePoolRuns, type PoolRunKind } from "./poolRunView";
 import { formatBj } from "../utils/time";
 import { ShortReturnInline } from "../components/StrategyQuality";
 import { isOutcomeSettled } from "../utils/display";
@@ -45,26 +45,35 @@ export function PoolPage() {
   const { navigate } = useUrlRoute();
   const runId = queryParam("run_id");
   const today = localDateKey();
+  // 按「信号日」组织「今日出票」，不按执行日：某交易日盘后正式出票的执行日=信号日，
+  // 但历史回放重建的执行日可能是任意一天（11-27 当天执行了 900+ 个回放 run）。
+  // 若按执行时间倒序取最近 100 条，真正的盘后出票会被回放挤出窗口——开盘前就看不到当天要买的票。
+  // 因此：日期导航来自「有正式出票的信号日」，当天 run 按 trade_date 精确取。
   const [selectedDate, setSelectedDate] = useState(today);
+  const defaultDateApplied = useRef(false);
   const [presetFilter, setPresetFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState<RunFilter>("all");
   const [expandedRuns, setExpandedRuns] = useState<Set<string>>(new Set());
   const [experimentsOpen, setExperimentsOpen] = useState(false);
   const initializedDate = useRef("");
-  const { data: runs, isLoading: loading, error, refetch } = useRunsQuery(100, true); // slim：列表不需要 result_summary；空票抽屉按需取详情
 
-  const allRuns = runs ?? [];
-  const linkedRun = runId ? allRuns.find((run) => run.run_id === runId) : undefined;
+  const datesQ = useQuery({ queryKey: ["run-signal-dates"], queryFn: () => api.runDates(180), staleTime: 60_000 });
+  const signalDates = datesQ.data?.dates ?? [];
   const effectiveDate = selectedDate;
+  // 当天 run：按信号日精确取（含当日所有 formal，正式与回放/实验一起，供页面区分）。
+  const runsQ = useRunsQuery(200, true, effectiveDate);
+  const allRuns = runsQ.data ?? [];
+  const loading = datesQ.isLoading || runsQ.isLoading;
+  const error = (runsQ.error ?? datesQ.error) as Error | null;
+  const refetch = () => { void datesQ.refetch(); void runsQ.refetch(); };
+  const linkedRun = runId ? allRuns.find((run) => run.run_id === runId) : undefined;
   const availableDates = useMemo(
-    () => Array.from(new Set([today, ...allRuns.map(poolRunDate).filter(Boolean)])).sort().reverse(),
-    [allRuns, today],
+    () => Array.from(new Set([today, ...signalDates])).sort().reverse(),
+    [signalDates, today],
   );
   const dayRuns = useMemo(
-    () => allRuns
-      .filter((run) => poolRunDate(run) === effectiveDate)
-      .sort((a, b) => runSortTime(b).localeCompare(runSortTime(a))),
-    [allRuns, effectiveDate],
+    () => [...allRuns].sort((a, b) => runSortTime(b).localeCompare(runSortTime(a))),
+    [allRuns],
   );
   const presetOptions = useMemo(
     () => Array.from(new Set(dayRuns.map((run) => run.preset_name || run.run_name || "未命名预设"))).sort(),
@@ -75,26 +84,40 @@ export function PoolPage() {
     if (statusFilter !== "all" && describePoolRun(run).kind !== statusFilter) return false;
     return true;
   });
-  // 曝光补跑（experiment）是内部补样机制（不进记录中心），与正式（formal）推荐混排会把
-  // 「今天有没有正式推荐」淹没。拆分：formal 逐个展示，experiment 合并折叠进一张分组卡。
-  const formalRuns = filteredRuns.filter((run) => run.run_mode !== "experiment");
-  const experimentRuns = filteredRuns.filter((run) => run.run_mode === "experiment");
+  // 当天可能同时有：正式出票（live_forward）、历史回放重建（historical_replay）、曝光补跑（experiment）。
+  // 开盘前用户只看「今天要买的正式票」，回放/补跑是内部证据，合并折叠，避免把正式出票淹没。
+  const liveRuns = filteredRuns.filter(
+    (run) => run.run_mode !== "experiment" && run.evaluation_scope !== "historical_replay",
+  );
+  const secondaryRuns = filteredRuns.filter(
+    (run) => run.run_mode === "experiment" || run.evaluation_scope === "historical_replay",
+  );
   const summary = summarizePoolRuns(dayRuns);
   const dateIndex = availableDates.indexOf(effectiveDate);
   const olderDate = dateIndex >= 0 ? availableDates[dateIndex + 1] : undefined;
   const newerDate = dateIndex > 0 ? availableDates[dateIndex - 1] : undefined;
   useEffect(() => {
     if (!linkedRun) return;
-    setSelectedDate(poolRunDate(linkedRun));
+    setSelectedDate(linkedRun.trade_date);
     setExpandedRuns((current) => new Set(current).add(linkedRun.run_id));
   }, [linkedRun?.run_id, linkedRun?.trade_date]);
 
   useEffect(() => {
-    if (!runs || initializedDate.current === effectiveDate) return;
+    if (runsQ.isLoading || initializedDate.current === effectiveDate) return;
     const defaults = dayRuns.slice(0, 1).map((run) => run.run_id);
     setExpandedRuns(new Set(defaults));
     initializedDate.current = effectiveDate;
-  }, [runs, dayRuns, effectiveDate]);
+  }, [runsQ.isLoading, dayRuns, effectiveDate]);
+
+  // 首屏按买入窗口选默认日：信号日列表到齐后跑一次（不带 run_id 链接时）。
+  // 今天已有正式出票 → 今天；否则若最近信号日的票仍在买入窗口（下一交易日 09:15 前）→ 打开那天。
+  useEffect(() => {
+    if (!datesQ.data || defaultDateApplied.current || runId) return;
+    defaultDateApplied.current = true;
+    const nowBj = formatBj(new Date().toISOString(), "datetime").replace(" ", "T");
+    const target = defaultPoolDate(today, nowBj, signalDates.map((d) => ({ trade_date: d })));
+    if (target !== today) setSelectedDate(target);
+  }, [datesQ.data, signalDates, runId, today]);
 
   const chooseDate = (date: string) => {
     initializedDate.current = "";
@@ -152,7 +175,7 @@ export function PoolPage() {
         </div>
       ) : (
         <>
-          {formalRuns.map((run) => (
+          {liveRuns.map((run) => (
             <RunDrawer
               key={run.run_id}
               run={run}
@@ -160,7 +183,7 @@ export function PoolPage() {
               onToggle={() => toggleRun(run.run_id)}
             />
           ))}
-          {experimentRuns.length > 0 && (
+          {secondaryRuns.length > 0 && (
             <div className="panel" style={{ padding: "var(--space-3) var(--space-4)" }}>
               <button
                 onClick={() => setExperimentsOpen((o) => !o)}
@@ -171,12 +194,12 @@ export function PoolPage() {
               >
                 {experimentsOpen ? <ChevronDown size={14} className="text-muted" /> : <ChevronRight size={14} className="text-muted" />}
                 <span style={{ color: "var(--muted)", fontSize: "var(--text-sm)" }}>
-                  曝光补跑 · {experimentRuns.length} 次（内部补样，不产生正式推荐）
+                  历史回放 / 曝光补跑 · {secondaryRuns.length} 次（内部证据，不产生正式推荐）
                 </span>
               </button>
               {experimentsOpen && (
                 <div style={{ marginTop: "var(--space-3)", display: "flex", flexDirection: "column", gap: "var(--space-3)" }}>
-                  {experimentRuns.map((run) => (
+                  {secondaryRuns.map((run) => (
                     <RunDrawer
                       key={run.run_id}
                       run={run}

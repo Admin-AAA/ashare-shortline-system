@@ -164,7 +164,7 @@ def build_cockpit_recommendation(rec: Any, watch: Any = None) -> CockpitRecommen
         run_name=_get(rec, "run_name"),
         ideal_buy=_as_float_or_none(feature_snapshot.get("ideal_buy")),
         secondary_buy=_as_float_or_none(feature_snapshot.get("secondary_buy")),
-        stop_loss=_as_float_or_none(feature_snapshot.get("stop_loss")),
+        stop_loss=_display_stop_loss(feature_snapshot.get("stop_loss"), _get(rec, "recommend_price")),
         take_profit=_as_float_or_none(feature_snapshot.get("take_profit")),
         recommend_price=_as_float_or_none(_get(rec, "recommend_price")),
         entry_rule=_get(rec, "entry_rule"),
@@ -326,7 +326,7 @@ def serialize_recommendation(
         "name": _get(rec, "name"),
         "industry": _get(rec, "industry"),
         "recommend_price": _get(rec, "recommend_price"),
-        "stop_loss": feature_snapshot.get("stop_loss"),
+        "stop_loss": _display_stop_loss(feature_snapshot.get("stop_loss"), _get(rec, "recommend_price")),
         "take_profit": feature_snapshot.get("take_profit"),
         "ideal_buy": feature_snapshot.get("ideal_buy"),
         "secondary_buy": feature_snapshot.get("secondary_buy"),
@@ -485,6 +485,23 @@ def _as_float_or_none(value: Any) -> float | None:
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+# 默认止损幅度，与 execution policy 的 DEFAULT_STOP_LOSS_PCT 一致（-5.5%）。
+_DISPLAY_STOP_LOSS_PCT = -5.5
+
+
+def _display_stop_loss(raw_stop: Any, recommend_price: Any) -> float | None:
+    """展示用止损价：必须低于参考价。旧快照里下跌趋势的票止损被 MA20 抬到买入价之上
+    （如 001280 止损 50.26 > 推荐 46.21），会误导真实下单。结算按入场价重算不受影响，
+    这里只修正展示：止损 ≥ 参考价时退回「参考价 −5.5%」。不改已存证据。"""
+    stop = _as_float_or_none(raw_stop)
+    price = _as_float_or_none(recommend_price)
+    if stop is None:
+        return None
+    if price and price > 0 and stop >= price:
+        return round(price * (1 + _DISPLAY_STOP_LOSS_PCT / 100.0), 2)
+    return stop
 
 
 # 降级信号关键词。后端 aggregator 在 Skill Agent 失败/数据缺失时会把标记写进

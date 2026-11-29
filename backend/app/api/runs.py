@@ -254,9 +254,15 @@ def get_runs(
     limit: int = Query(default=100, ge=1, le=500),
     run_mode: str | None = Query(default=None, pattern="^(formal|experiment|backtest)$"),
     fields: str | None = Query(default=None, pattern="^(full|slim)$", description="slim：去掉体积最大的 result_summary（默认 full，返回不变）"),
+    trade_date: str | None = Query(default=None, description="按信号日（trade_date）过滤，YYYY-MM-DD；给定时忽略执行时间排序窗口"),
+    dates_only: bool = Query(default=False, description="只返回有正式出票（formal·live_forward）的信号日列表，供日期导航"),
     db: Session = Depends(get_db),
 ):
-    runs = list_runs(db, limit=limit, run_mode=run_mode)
+    if dates_only:
+        from app.services.workbench_service import list_formal_signal_dates
+
+        return {"dates": list_formal_signal_dates(db, limit=limit)}
+    runs = list_runs(db, limit=limit, run_mode=run_mode, trade_date=trade_date)
     if fields == "slim":
         from app.services.records_service import slim_run
 

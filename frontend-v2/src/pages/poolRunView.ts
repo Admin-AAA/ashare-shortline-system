@@ -62,3 +62,31 @@ export function formatPoolRunTime(iso?: string | null, tradeDate?: string) {
   if (!actualDate) return "--:--";
   return tradeDate && actualDate !== tradeDate ? formatBj(iso, "short") : formatBj(iso, "time");
 }
+
+/** 开盘前默认看哪一天：按信号日（trade_date）判断，而不是 run 的执行日——
+ * 回放/补跑的执行日常晚于信号日，按执行日会把「周日跑的核对回放」误当成今天要买的批次。
+ * 规则：今天（信号日=今天）已有 run → 今天；今天还没有，但最近一个信号日选出的票还没过买入截止
+ * （信号日的下一交易日 09:15 前）→ 默认打开那个信号日；否则今天。
+ * 只做默认日选择，不改变任何推荐数据。nowBj 为北京时区「YYYY-MM-DDTHH:mm」。 */
+export function defaultPoolDate(
+  today: string,
+  nowBj: string,
+  runs: { trade_date: string }[],
+): string {
+  const dates = new Set(runs.map((r) => r.trade_date));
+  if (dates.has(today)) return today;
+  const prev = [...dates].filter((d) => d < today).sort().reverse()[0];
+  if (!prev) return today;
+  // 截止时间 = 信号日之后的下一交易日 09:15（北京时间，跳过周末）。nowBj 同一时区字符串，可字典序比较。
+  const deadline = `${nextWeekday(prev)}T09:15`;
+  return nowBj < deadline ? prev : today;
+}
+
+/** 下一个工作日（未接节假日日历，节假日不处理）。 */
+function nextWeekday(d: string): string {
+  const t = new Date(`${d}T00:00:00Z`);
+  do {
+    t.setUTCDate(t.getUTCDate() + 1);
+  } while (t.getUTCDay() === 0 || t.getUTCDay() === 6);
+  return t.toISOString().slice(0, 10);
+}

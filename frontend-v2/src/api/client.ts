@@ -345,13 +345,17 @@ export const api = {
   bootstrap: (options?: RequestOptions) => request<HomeBootstrap>("/api/home/bootstrap", undefined, options),
 
   // fields=slim：后端去掉 result_summary（仍为数组），列表场景用
-  runs: (limit?: number, fields?: "slim") => {
+  runs: (limit?: number, fields?: "slim", tradeDate?: string) => {
     const params = new URLSearchParams();
     if (limit) params.set("limit", String(limit));
     if (fields) params.set("fields", fields);
+    if (tradeDate) params.set("trade_date", tradeDate);
     const qs = params.toString();
     return request<RunSummary[]>(`/api/runs${qs ? `?${qs}` : ""}`);
   },
+  /** 有正式出票的信号日列表（倒序），供「今日出票」日期导航。 */
+  runDates: (limit = 120) =>
+    request<{ dates: string[] }>(`/api/runs?dates_only=true&limit=${limit}`),
   runDetail: (runId: string) => request<RunDetail>(`/api/runs/${runId}`),
   runRecommendations: (runId: string) => request<RecommendationCard[]>(`/api/runs/${runId}/recommendations`),
   runFunnelAudit: (runId: string) => request<RunFunnelAudit>(`/api/runs/${runId}/funnel`),

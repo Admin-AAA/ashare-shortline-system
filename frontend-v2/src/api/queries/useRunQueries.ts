@@ -8,10 +8,10 @@ export function useStrategiesQuery() {
   return useQuery({ queryKey: queryKeys.strategies(), queryFn: () => api.strategies() });
 }
 
-export function useRunsQuery(limit?: number, slim = false) {
+export function useRunsQuery(limit?: number, slim = false, tradeDate?: string) {
   return useQuery({
-    queryKey: queryKeys.runs(limit, slim),
-    queryFn: () => api.runs(limit, slim ? "slim" : undefined),
+    queryKey: queryKeys.runs(limit, slim, tradeDate),
+    queryFn: () => api.runs(limit, slim ? "slim" : undefined, tradeDate),
     refetchInterval: (query) =>
       query.state.data?.some((run) => ACTIVE_RUN_STATUSES.has(run.status)) ? 300_000 : false,
   });

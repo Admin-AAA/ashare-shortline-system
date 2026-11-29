@@ -1290,7 +1290,16 @@ def _build_stock_from_bars(
         "ideal_buy": round(max(ma10, ma20, price * 0.985), 2),
         "secondary_buy": round(max(ma20, price * 0.97), 2),
         "buy_signal": "持有" if support_ma5 else "观望",
-        "stop_loss": round(max(ma20 * 0.95, price * (1 + DEFAULT_STOP_LOSS_PCT / 100.0)), 2),
+        # 止损必须低于参考价。MA20 只有在价格之上方（现价高于均线）时才是有效支撑；
+        # 现价已跌破 MA20（下跌趋势）时 ma20*0.95 可能高于现价，退回到「现价 −5.5%」，
+        # 否则页面会显示「止损价 > 买入价」，误导真实下单（结算按入场价重算，不受此显示值影响）。
+        "stop_loss": round(
+            max(
+                ma20 * 0.95 if (ma20 and ma20 < price) else 0.0,
+                price * (1 + DEFAULT_STOP_LOSS_PCT / 100.0),
+            ),
+            2,
+        ),
         "take_profit": round(price * (1 + DEFAULT_TAKE_PROFIT_PCT / 100.0), 2),
     }
     return stock
