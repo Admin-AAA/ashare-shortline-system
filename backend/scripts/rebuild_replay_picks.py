@@ -47,6 +47,8 @@ REPLAY_ORIGIN = "replay"
 CONFIRM_TOKEN = "DELETE-AND-REBUILD"
 ONBOARD_ENV = "REPLAY_AUTO_BACKFILL_ENABLED"  # 默认关闭；全量重建完成后再设为 1
 ONBOARD_MONTHS = 3
+# 中长线回放的临时 picks 目录放在 backend/output/（已 gitignore），不放系统临时目录
+STAGING_ROOT = BASE_DIR / "output" / "replay_staging"
 SHORT_DEFAULT_START = "2025-10-20"
 MIDLONG_DEFAULT_START = "2025-10-20"
 SHORT_SEC_PER_DAY = 45  # 2026-08/09 历史重建 302 个 run 实测均值 43s
@@ -418,7 +420,8 @@ def onboard_strategy(db, strategy_id: str, *, today: str | None = None, dry_run:
         raise SystemExit(f"unknown mid/long strategy {strategy_id}")
     end = today or _latest_trade_date(db)
     start = (dt.date.fromisoformat(end) - dt.timedelta(days=ONBOARD_MONTHS * 31)).isoformat()
-    staging = Path(tempfile.mkdtemp(prefix=f"onboard_{strategy_id}_")) / "picks"
+    STAGING_ROOT.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=f"onboard_{strategy_id}_", dir=STAGING_ROOT)) / "picks"
     stats = replay_midlong(db, start, end, [strategy_id], staging)
     written = 0
     if not dry_run:
@@ -549,7 +552,8 @@ def main() -> int:
             raise SystemExit(f"--execute 需要 --confirm {CONFIRM_TOKEN}")
         report["execute"] = execute(db, args, short_rng, mid_rng, strategies)
     else:
-        staging = Path(tempfile.mkdtemp(prefix="replay_dryrun_")) / "picks"
+        STAGING_ROOT.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix="replay_dryrun_", dir=STAGING_ROOT)) / "picks"
         if not args.skip_midlong:
             report["midlong_dry_run"] = replay_midlong(db, mid_rng[0], mid_rng[1], strategies, staging)
             report["midlong_dry_run"]["realized"] = summarize_realized(db, staging)
