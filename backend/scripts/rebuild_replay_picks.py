@@ -144,8 +144,27 @@ def replay_midlong(db, start: str, end: str, strategies: list[str] | None, stagi
     staging.mkdir(parents=True, exist_ok=True)
     prog_f = staging.parent / "progress.json"
     prog = json.loads(prog_f.read_text()) if prog_f.exists() else {}
-    stats = {"days": 0, "errors": prog.get("errors", {}), "no_data": prog.get("no_data", {}),
-             "crashed": prog.get("crashed", {}), "seconds": 0.0, "stopped": False, "window_days": 0}
+    dates = _trade_dates(db, start, end)
+    date_set = set(dates)
+    requested = set(strategies) if strategies is not None else None
+
+    def _keep(sid: str) -> bool:
+        return requested is None or sid in requested
+
+    # 只保留本次要跑的策略、且落在本次日期窗口内的失败日：退役策略与窗口外日期不再计入。
+    errors = {sid: [d for d in days if d in date_set]
+              for sid, days in (prog.get("errors") or {}).items() if _keep(sid)}
+    no_data = {sid: [d for d in days if d in date_set]
+               for sid, days in (prog.get("no_data") or {}).items() if _keep(sid)}
+    crashed = {sid: c for sid, c in (prog.get("crashed") or {}).items() if _keep(sid)}
+    stats = {"days": 0, "errors": errors, "no_data": no_data, "crashed": crashed,
+             "seconds": 0.0, "stopped": False, "window_days": len(dates)}
+    # 已持久化的失败日（no_data/error）：续跑时按策略重跑，不能只按 done_through 跳过。
+    # 旧实现直接跳过这些天，失败日永远补不上，月度/按周重试形同虚设（2026-11：激励策略 271 天不完整，巡检黄项永久挂着）。
+    retry_map: dict[str, set[str]] = {}
+    for sid, days in list(errors.items()) + list(no_data.items()):
+        for d in days:
+            retry_map.setdefault(d, set()).add(sid)
     from app.services import midterm_forecast as mf
 
     orig_out, orig_store = ms.OUT_DIR, ms._store_repurchase_events
@@ -162,13 +181,27 @@ def replay_midlong(db, start: str, end: str, strategies: list[str] | None, stagi
     t0 = time.time()
     try:
         restore_inc = install_offline_incentive()
-        dates = _trade_dates(db, start, end)
-        # 完整回放窗口的交易日数。跨夜续跑时 stats["days"] 只是本次运行天数，
-        # R12 用它判断「某策略是否整个窗口都没取到数」会误判，必须单列。
-        stats["window_days"] = len(dates)
         with ms.replay_pick_writes():
             for d in dates:
                 if d <= prog.get("done_through", ""):
+                    pending_retry = sorted(retry_map.get(d, set()))
+                    if not pending_retry:
+                        continue
+                    # 重跑持久化失败日：只补失败策略；成功后从 errors/no_data 移除该日。
+                    retry_res = ms.generate_picks(db, d, strategy_ids=pending_retry,
+                                                  apply_daily_cap=apply_daily_cap, isolate_errors=True)
+                    for sid, raw in retry_res.items():
+                        if raw == "no_data" or (isinstance(raw, dict) and "error" in raw):
+                            continue
+                        for bucket in (stats["errors"], stats["no_data"]):
+                            if sid in bucket and d in bucket[sid]:
+                                bucket[sid].remove(d)
+                                if not bucket[sid]:
+                                    del bucket[sid]
+                    prog = {"done_through": prog.get("done_through"), "errors": stats["errors"],
+                            "no_data": stats["no_data"], "crashed": stats["crashed"]}
+                    prog_f.write_text(json.dumps(prog, ensure_ascii=False))
+                    print(f"[midlong] retry {d} {pending_retry} -> {retry_res}", flush=True)
                     continue
                 if stop_at and dt.datetime.now().time() >= stop_at and dt.datetime.now().time() < dt.time(16, 0):
                     stats["stopped"] = True

@@ -93,6 +93,42 @@ def test_replay_midlong_default_cap_writes_audit_and_overwrites(tmp_path, monkey
     assert ms.OUT_DIR == prod
 
 
+def test_replay_midlong_resume_retries_persisted_no_data(tmp_path, monkeypatch):
+    """续跑时持久化的 no_data/error 日必须按策略重跑（旧实现按 done_through 跳过，失败日永远补不上）。"""
+    from app.services import midterm_service as ms
+
+    prod = tmp_path / "prod"
+    prod.mkdir()
+    monkeypatch.setattr(ms, "OUT_DIR", prod)
+    monkeypatch.setattr(rr, "_trade_dates", lambda db, s, e: ["2025-01-02", "2025-01-03"])
+    monkeypatch.setattr(rr, "MID_RETRY_WAITS", ())
+    monkeypatch.setattr(rr, "install_offline_incentive", lambda: (lambda: None))
+
+    staging = tmp_path / "stg" / "picks"
+    staging.mkdir(parents=True)
+    (staging.parent / "progress.json").write_text(json.dumps({
+        "done_through": "2025-01-03",
+        "errors": {"s1": ["2025-01-03"]},
+        "no_data": {"s1": ["2025-01-02"], "retired-x": ["2025-01-03"]},
+        "crashed": {},
+    }))
+    calls = []
+
+    def fake_generate(db, as_of, strategy_ids=None, **kw):
+        calls.append((as_of, sorted(strategy_ids or [])))
+        assert ms._REPLAY_OVERWRITE.get() is True
+        return {"s1": 1}
+
+    monkeypatch.setattr(ms, "generate_picks", fake_generate)
+    stats = rr.replay_midlong(None, "2025-01-02", "2025-01-03", ["s1"], staging, retry_waits=())
+
+    assert calls == [("2025-01-02", ["s1"]), ("2025-01-03", ["s1"])]  # 只重跑失败日、只跑 s1
+    assert stats["no_data"] == {} and stats["errors"] == {}  # 补齐后清空
+    prog = json.loads((staging.parent / "progress.json").read_text())
+    assert prog["no_data"] == {} and prog["errors"] == {}
+    assert stats["days"] == 0  # 没有新的整天重放，只有失败日补跑
+
+
 def test_onboard_disabled_by_default(monkeypatch):
     monkeypatch.delenv(rr.ONBOARD_ENV, raising=False)
     assert rr.onboard_strategy(None, "mid-repurchase-plan")["skipped"]
