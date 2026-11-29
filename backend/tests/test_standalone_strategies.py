@@ -47,8 +47,8 @@ def test_chen_xiaoqun_retired_after_negative_full_period():
     assert "chen-xiaoqun-skill" in ss.RETIRED_STRATEGY_IDS
     assert "chen-xiaoqun-skill" not in ss.WATCH_STRATEGY_IDS
     assert not (ss.RETIRED_STRATEGY_IDS & ss.WATCH_STRATEGY_IDS)
-    skills = [_skill("chen-xiaoqun-skill"), _skill("chao-gu-yang-jia-skill")]
-    assert ss.standalone_strategy_ids(skills) == ["chao-gu-yang-jia-skill"]
+    skills = [_skill("chen-xiaoqun-skill"), _skill("oversold-capital-reversal")]
+    assert ss.standalone_strategy_ids(skills) == ["oversold-capital-reversal"]
 
 
 def test_high_range_breakout_retired_s107():
@@ -56,8 +56,8 @@ def test_high_range_breakout_retired_s107():
     assert "high-range-breakout-momentum" in ss.RETIRED_STRATEGY_IDS
     assert "high-range-breakout-momentum" not in ss.WATCH_STRATEGY_IDS
     assert not (ss.RETIRED_STRATEGY_IDS & ss.WATCH_STRATEGY_IDS)
-    skills = [_skill("high-range-breakout-momentum"), _skill("chao-gu-yang-jia-skill")]
-    assert ss.standalone_strategy_ids(skills) == ["chao-gu-yang-jia-skill"]
+    skills = [_skill("high-range-breakout-momentum"), _skill("oversold-capital-reversal")]
+    assert ss.standalone_strategy_ids(skills) == ["oversold-capital-reversal"]
 
 
 def test_run_settings_respect_formal_floor(monkeypatch):
@@ -195,3 +195,9 @@ def test_run_standalone_recommendations_skips_already_completed(monkeypatch):
     sent.clear()
     asyncio.run(sched._run_standalone_recommendations(object(), {"preset_id": "x", "force_rerun": True}))
     assert sent == ["a", "b"]
+
+
+def test_chao_gu_yang_jia_paused_l253e():
+    """2026-11-29（L-253(e)）：炒股养家近 6 个月独有超额 −42.4、区间 [−83.8, −2.4] 不跨 0 → 暂停日频。"""
+    assert "chao-gu-yang-jia-skill" in ss.RETIRED_STRATEGY_IDS
+    assert ss.standalone_strategy_ids([_skill("chao-gu-yang-jia-skill"), _skill("rsi6-capitulation")]) == ["rsi6-capitulation"]
