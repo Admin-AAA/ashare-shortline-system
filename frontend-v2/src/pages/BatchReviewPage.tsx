@@ -4,8 +4,8 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { api } from "../api/client";
 import type { RecommendationHistoryResponse } from "../types";
 import { exitReasonLabel, formatApiDateTime, isOutcomeSettled, setupLabel } from "../utils/display";
-import { SHORT_STRATEGIES, strategyShortName } from "../ui/strategyRules";
-import { QualityChip, ShortStrip } from "../components/StrategyQuality";
+import { strategyShortName } from "../ui/strategyRules";
+import { QualityChip, ShortStrip, type StrategyQuality } from "../components/StrategyQuality";
 import { EmptyState, ErrorPage, PageSkeleton } from "../components/StateViews";
 import { EquityCurve } from "../components/EquityCurve";
 
@@ -32,6 +32,12 @@ function statusOf(it: Item): Status {
 }
 
 const pct = (v?: number | null) => (v == null ? <span className="muted">—</span> : <span className={`num ${v > 0 ? "up" : v < 0 ? "down" : ""}`}>{v > 0 ? "+" : ""}{v.toFixed(2)}%</span>);
+function medianOf(xs: number[]): number | null {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
 const RESULTS = ["全部", "已买入", "持有中", "已平仓", "盈利", "亏损", "取消买入", "未触发", "已过期"];
 const PER = 5;
 
@@ -60,6 +66,37 @@ export function BatchReviewPage() {
   // 实盘与回放一起展示，回放批次在批次头打「回放」标签。曲线跟随 代码/策略，不跟随「结果」筛选（否则只算盈利笔，幸存者偏差）
   const scoped = useMemo(() => q.data?.items ?? [], [q.data]);
 
+  // 策略元信息：真实名单与中文名取自 /api/strategies（与策略页共享缓存），风格标签取自它的 quality（来自回测，不是前瞻）。
+  const stratQ = useQuery({ queryKey: ["strategy-quality"], queryFn: () => api.strategies() });
+  const stratList = useMemo(() => stratQ.data ?? [], [stratQ.data]);
+  const nameById = useMemo(() => new Map(stratList.map((s) => [s.skill_id, s.name])), [stratList]);
+  const qualityById = useMemo(
+    () => new Map(stratList.map((s) => [s.skill_id, (s as { quality?: StrategyQuality | null }).quality ?? null])),
+    [stratList],
+  );
+  // 批次头显示策略：优先用数据里出现的策略 id 映射中文名（接口名单可能还没刷新到最新），兜底静态短名。
+  const stratName = (id: string) => nameById.get(id) ?? strategyShortName(id);
+
+  // 各策略已平仓汇总：按 skill_breakdown 命中归属（与中线的「按策略」一致），只算已平仓的逐笔。
+  // 风格标签来自回测 quality，每笔收益来自真实/回放结算，两者分开标注。
+  const byStrategy = useMemo(() => {
+    const map = new Map<string, { id: string; name: string; quality: StrategyQuality | null; n: number; win: number; sum: number; rets: number[] }>();
+    for (const it of scoped) {
+      const s = statusOf(it);
+      if (s.key !== "closed") continue;
+      const r = it.outcome?.executed_return;
+      if (r == null) continue;
+      const sid = it.bucket;
+      if (!sid) continue;
+      const cur = map.get(sid) ?? { id: sid, name: stratName(sid), quality: qualityById.get(sid) ?? null, n: 0, win: 0, sum: 0, rets: [] };
+      cur.n += 1; cur.sum += r; cur.rets.push(r); if (r > 0) cur.win += 1;
+      map.set(sid, cur);
+    }
+    return [...map.values()]
+      .map((x) => ({ ...x, avg: x.sum / x.n, median: medianOf(x.rets) }))
+      .sort((a, b) => b.avg - a.avg);
+  }, [scoped, nameById, qualityById]);
+
   const batches = useMemo(() => {
     const items = scoped;
     const match = (it: Item) => {
@@ -77,12 +114,17 @@ export function BatchReviewPage() {
         default: return true;
       }
     };
-    const map = new Map<string, { run: string; date: string; at?: string | null; preset?: string | null; all: Item[]; view: Item[] }>();
+    const map = new Map<string, { run: string; date: string; at?: string | null; preset?: string | null; all: Item[]; view: Item[]; batchSids: string[] }>();
     for (const it of items) {
-      const b = map.get(it.run_id) ?? { run: it.run_id, date: it.trade_date, at: it.recommended_at, preset: (it as Item & { preset_name?: string }).preset_name, all: [], view: [] };
+      const b = map.get(it.run_id) ?? { run: it.run_id, date: it.trade_date, at: it.recommended_at, preset: (it as Item & { preset_name?: string }).preset_name, all: [], view: [], batchSids: [] };
       b.all.push(it);
       if (match(it)) b.view.push(it);
       map.set(it.run_id, b);
+    }
+    // 批次归属策略：history 列表不带 skill_breakdown（详情接口才有），归属靠 bucket。
+    // 单策略 run 的 bucket 就是策略 id（同日多策略各是一个 run），去重保序即可。
+    for (const b of map.values()) {
+      b.batchSids = [...new Set(b.all.map((it) => it.bucket).filter((x): x is string => Boolean(x)))];
     }
     return [...map.values()].filter((b) => b.view.length).sort((a, b) => (a.run < b.run ? 1 : -1));
   }, [scoped, result]);
@@ -110,11 +152,15 @@ export function BatchReviewPage() {
         <div className="card stat"><div className="l">避免亏损率</div><div className="v">{co?.avoided_loss_rate_5d == null ? "—" : `${co.avoided_loss_rate_5d.toFixed(0)}%`}</div><div className="d">取消后第 5 日假设收益 ≤ 0 的比例</div></div>
       </div>
       <EquityCurve items={scoped} />
+      <StrategySummary rows={byStrategy} loading={stratQ.isLoading} />
       <div className="card toolbar">
         <input className="inp" placeholder="6 位代码" value={code} onChange={(e) => { setCode(e.target.value.trim()); setPage(1); }} style={{ width: 120 }} />
         <select className="inp" value={strategy} onChange={(e) => { setStrategy(e.target.value); setPage(1); }}>
           <option value="">全部策略</option>
-          {SHORT_STRATEGIES.map((s) => <option key={s.id} value={s.id}>{s.short}{s.status === "观察" ? "（观察）" : ""}</option>)}
+          {(stratList.length ? stratList : []).map((s) => <option key={s.skill_id} value={s.skill_id}>{s.name}</option>)}
+          {!stratList.length && [...new Set(scoped.map((it) => it.bucket))].filter((x): x is string => Boolean(x)).map((sid) => (
+            <option key={sid} value={sid}>{strategyShortName(sid)}</option>
+          ))}
         </select>
         <select className="inp" value={result} onChange={(e) => { setResult(e.target.value); setPage(1); }}>{RESULTS.map((r) => <option key={r}>{r}</option>)}</select>
         <button className="btn btn--ghost" onClick={() => { setCode(""); setStrategy(""); setResult("全部"); setPage(1); }}>清空筛选</button>
@@ -132,11 +178,15 @@ export function BatchReviewPage() {
         const nCancel = b.all.filter((i) => ["cancel", "untriggered", "expired"].includes(statusOf(i).key)).length;
         const replay = b.all.some((i) => i.evidence_class === "historical_reconstruction");
         const setups = new Set(b.all.map((i) => i.setup_type).filter(Boolean));
+        const batchSids = b.batchSids;
         return (
           <div className="card batch" key={b.run}>
             <div className="batch__hd" onClick={() => toggle(b.run)}>
               {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
               <b className="num">{b.date}</b>
+              {batchSids.length ? batchSids.map((sid) => (
+                <span key={sid} className="tag tag--brand">{stratName(sid)}<QualityChip quality={qualityById.get(sid) ?? null} /></span>
+              )) : <span className="tag">{strategyShortName(b.all[0]?.bucket)}</span>}
               {replay && <span className="tag tag--warn">回放</span>}
               <span className="mono small muted">{b.run}</span>
               {b.at && <span className="small muted">{formatApiDateTime(b.at, { hour: "2-digit", minute: "2-digit" })} 生成</span>}
@@ -187,6 +237,45 @@ export function BatchReviewPage() {
         <span className="num small">{cur} / {pages}</span>
         <button className="btn btn--ghost" disabled={cur >= pages} onClick={() => setPage(cur + 1)}>下一页</button>
       </div>
+    </div>
+  );
+}
+
+/** 各策略汇总：一行一个策略，风格标签来自回测（quality），笔数/胜率/每笔收益来自已平仓结算。
+ * 与中线的「按策略」复盘对应：一眼看清哪条策略在赚钱、是稳健型还是靠少数暴涨的彩票型。 */
+function StrategySummary({
+  rows,
+  loading,
+}: {
+  rows: { id: string; name: string; quality: StrategyQuality | null; n: number; win: number; avg: number; median: number | null }[];
+  loading: boolean;
+}) {
+  if (loading && !rows.length) return <div className="card" style={{ padding: 14 }}><span className="muted small">加载各策略收益…</span></div>;
+  if (!rows.length) return null;
+  return (
+    <div className="card" style={{ padding: 14, marginBottom: 16 }}>
+      <div style={{ display: "flex", alignItems: "baseline", gap: 10, marginBottom: 8, flexWrap: "wrap" }}>
+        <b>各策略已平仓收益</b>
+        <span className="muted small">只算已平仓的逐笔（含成本），与下方批次列表同口径。风格标签来自回测，不是前瞻结果。</span>
+      </div>
+      <div style={{ overflowX: "auto" }}>
+        <table className="tbl">
+          <thead><tr><th>策略</th><th>风格</th><th className="n">已平仓</th><th className="n">胜率</th><th className="n">每笔平均</th><th className="n">每笔中位数</th></tr></thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id}>
+                <td>{r.name}</td>
+                <td><QualityChip quality={r.quality} /></td>
+                <td className="n num">{r.n}</td>
+                <td className="n num">{r.n ? `${Math.round((r.win / r.n) * 100)}%` : "—"}</td>
+                <td className="n">{pct(r.avg)}</td>
+                <td className="n">{pct(r.median)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="muted small" style={{ marginTop: 6 }}>稳健型＝多数交易都赚一点；彩票型＝靠少数暴涨、多数时候原地踏步（判定依据见「策略」页）。</div>
     </div>
   );
 }
