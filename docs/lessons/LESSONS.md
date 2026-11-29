@@ -2528,3 +2528,25 @@ W3 45/**64.44%**/**PF2.158**/Σ+84.6/**MDD−7.16** —— 三窗仍全部达标
 - 按本规则重判（2026-11-29）：放量突破平台全期 +119.8、去前 3 日 +21.7、近 12 个月 +62.9，通过；龙头首阴全期 −59，不过；陈小群近 12 个月为正但近 4 个月回放与实盘都为负，按 (e) 不恢复（用户亦定不恢复）；mid-reduce-dip 近 6 个月（05-29 起）独有超额 +231，95% 区间 [−325, +817] 跨 0，不满足 (e)；它的暂停是用户 11-29 按 08-26 起三个月（92 笔，每笔净 −10.58%）的决定，不是本规则的结论。
 - 吸收位置：`CLAUDE.md` 策略治理「上线与去留门槛」一条；`backend/app/services/goal_metrics.py` 的判定后续按本条改。
 - 相关：L-219、L-225、L-236(a)、L-250（被本条覆盖的部分是「只看全期合计」）、L-251(a)、L-252。
+
+## L-254 近半年（2026-05-29～11-28）复盘：赚钱的中线集中在「事件或小盘 × 已跌」抄底类，收益只在 6～8 月；这一族在全市场等权指数低于 60 日均线（mkt_eqw_ma60_ratio < 1）的信号日逐年更强
+
+- 状态：active（FINDING，2026-11-29；闸门未写进任何 strategy.yaml 或 `midterm_service`，是否采用由用户决定）。
+- 适用：用户说「最近半年很差」时的归因；L-253(a) 的行情闸门选择；退出的回购预案类策略能否恢复。
+- 口径（`output/halfyear_20261129/`）：中线逐笔 = 研究段 `fullhist_research_trades.parquet`（2022-04～2025-09，0.07%）+ 生产结算（2025-10 起，live + replay，0.27%，去掉 historical_replay），基准 EWALL.A 同信号日同持有期同成本；短线 = 现役 `short_trade_rows`（L-225 分段）+ 退役与研究原型的真单策略回放 `ablate*.json`。独有 = 同日同票不在其余现役里（L-244、L-252(d)）。`mid_all.py`（全部中线、长线近半年）、`short_all.py`（全部短线）、`l253_eval.py`（L-253 三条件与 ma60 分档）、`gate_eval.py`（加闸门后复判）、`gate_years.py`（分档逐年一致性）、`rp_rebuild.py` / `rp_unique.py`（mid-repurchase-plan 研究段重建）。
+- 证据：
+  - 近半年市场：EWALL.A 持 20 日按信号月平均 5 月 −5.5、6 月 −7.0、7 月 +4.4、8 月 +0.9、9 月 −7.1、10 月 −8.0。中线 53 条有近半年逐笔的策略里，9 月起每笔净收益为正的只有 mid-forecast-slight-vol（2 笔 +0.63），最接近 0 的是 mid-repurchase-underreact（18 笔 −0.29），其余每笔 −2%～−27%。近半年净收益合计为正的中线全部来自 6～8 月。
+  - 近半年净收益与超额都为正的中线：mid-repurchase-plan（退出，206 笔，每笔净 +3.79、超额 +4.45）、mid-repurchase-plan-underreact（74 笔，+7.08 / +7.67）、mid-repurchase-underreact（退出，78 笔，+2.39 / +2.34）、mid-smallcap-reversal-weekly、mid-smallcap-lowps-weekly、mid-smallcap-dividend-weekly、mid-lowprice-smallcap-weekly、long-dividend-lowvol（12 笔，只有 3 个信号日）；预告略增三条（退出）近半年为正但全期独有超额 −320～−465。
+  - ma60 分档逐年一致性（独有笔，两档都 ≥5 笔的年份里 ma60<1 档每笔超额更高的年数）：mid-repurchase-plan 5/5、mid-reduce-dip 4/5、mid-smallcap-reversal-weekly 4/5、mid-dividend-increase 4/5、mid-unlock-dip 2/2（只有生产段）；财报和预告类没有这个规律：mid-forecast-beat 0/5、mid-forecast-turnaround 1/5、mid-fina-exp-drop 1/5、mid-forecast-preincrease-vol 1/5。
+  - 加 ma60<1 闸门后按 L-253 复判（独有，全期合计 / 去前 3 日 / 近 12 个月）：mid-repurchase-plan +72 / −215 / +391 → +446 / +160 / +394（不加闸门条件 2 不过，加了三条都过）；mid-unlock-dip +165 / −19 / +113 → +257 / +85 / +209（条件 2 由不过变为过）；mid-reduce-dip +1379 / +965 / +156 → +1833 / +1419 / +521；mid-repurchase-plan-underreact +348 / +93 / +487 → +382 / +189 / +359；mid-smallcap-reversal-weekly +484 / +18 → +523 / +141（笔数 547 → 152）。mid-forecast-preincrease-vol 加闸门后仍不过（去前 3 日 −130）。
+  - 闸门挡不住 2026-10 的亏损：10 月 88% 的交易日 ma60<1，9 月 95% 的交易日 ma60≥1。加闸门后 9 月起每笔净收益仍为 −5%～−13%（reduce-dip 44 笔 −9.33、unlock-dip 12 笔 −12.57）。闸门去掉的是 ma60≥1 时的出手：mid-reduce-dip 2026 年 ma60≥1 档独有超额 −405，ma60<1 档 +576。
+  - mid-repurchase-plan 研究段原来缺失（L-240 的「独有 153 笔」只用了生产段）。按生产规则重建 2022-04 起逐笔（回购预案、365 天内首次、金额上限/总市值 ≥0.5%、liq、持有中剔除、每日前 5，`rp_rebuild.py`），生产段与真实 picks 共同 346/348 笔。研究段重建 878 笔并上生产结算后，相对现役独有 668 笔超额 +72、去前 3 日 −215，分年 −146 / −77 / −57 / −19 / +372，只有 2026 年为正。重建的局限：回购事件取自当前 `repurchase_*.parquet` 快照，上游事后修订的公告日或金额会混进历史；研究段 2022-04～2025-09 没有真实 picks 可以对照，只能用生产段的 99% 共同推断规则一致。
+  - 短线：近半年净收益与超额都为正的是 oversold-capital-reversal（37 笔，+2.35 / +2.63，9 月起 13 笔 −2.07）、sector-relative-strength-leader（30 笔，+1.89 / +2.01，9 月起 12 笔 −0.10、超额 +0.56）、rsi6-capitulation（5 笔，1 个信号日）、research-shrink-pullback-ma10（8 笔，全期独有超额 −43）。短线动量类原型方向相反：research-platform-breakout 与 research-holder-concentration-breakout 在 ma60≥1 档更好（0/2 年 ma60<1 更高），样本每年不到 40 笔，不下结论。
+- 永久规则：
+  - **(a) 「事件或小盘 × 已跌」抄底类（回购预案、减持先跌、解禁先跌、小盘反转）和 mid-dividend-increase 有逐年一致的行情依赖：独有超额主要来自全市场等权指数低于 60 日均线的信号日。以后评估这一族新策略，必须同时报 mkt_eqw_ma60_ratio < 1 与 ≥ 1 两档的逐年独有超额。**
+  - **(b) 闸门阈值固定为 1（不在 0.95～1.05 之间挑），是 L-253(a) 规定的信号日收盘前可判条件；它改善的是全期超额和「不靠几天」，不改善 2026-09～11 的绝对亏损。不能把它当作「修好了最近三个月」报告。**
+  - **(c) 财报、预告类策略没有这个行情依赖，不加这个闸门；它们去留仍按 L-253 全行情判。**
+  - **(d) 退出策略复核前先查研究段是否齐全；只有生产段的（mid-repurchase-plan 原来如此）必须按生产规则重建全期并与真实 picks 对齐（共同 ≥95%）后再判（同 L-252(c)）。**
+- 未验证：闸门分档是事后在既有逐笔上做的，阈值虽未调，但「哪一族适用」是看了逐年结果后定的；采用前要按 L-253 用现行规则 + 闸门重建 replay 回放，并用 2027 年起的实盘单独跟踪。
+- 吸收位置：本条；`output/halfyear_20261129/`。
+- 相关：L-224（10 月亏损七成是市场）、L-242（已知供给压力 × 先跌）、L-250、L-252、L-253。
