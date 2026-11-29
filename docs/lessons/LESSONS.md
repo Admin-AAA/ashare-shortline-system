@@ -2572,3 +2572,28 @@ W3 45/**64.44%**/**PF2.158**/Σ+84.6/**MDD−7.16** —— 三窗仍全部达标
   - **(c) 本条 13 条原型的方向（跳空、缺口、成本线、获利盘/套牢盘、均线粘合、缩量回踩、60 日线、窄幅突破、低位倍量、高增长跳空、股东人数集中突破）不再换参数重挖。**
 - 吸收位置：`backend/app/services/auxiliary/application.py`（`load_auxiliary_feature_views` 传 `as_of_date`）、`backend/tests/test_replay_day_memo.py`；本条。
 - 相关：L-160（低频数据按公告日判可见）、L-163（辅助数据可见性按入库时刻核对）、L-251、L-253。
+
+## L-256 中线 4 条抄底类加行情闸门 ma60_below_1，恢复 mid-repurchase-plan，按 L-253(e) 暂停 mid-dividend-increase-vol；闸门适用哪一族是看了逐年结果后定的
+
+- 状态：encoded（DECISION，2026-11-29；用户把决定交给 team-lead，目标只看能不能赚钱）。现役中线仍为 17 条。
+- 适用：中线策略加行情闸门；带闸门策略的回放、研究段与指标卡口径；mid-repurchase-plan、mid-dividend-increase-vol 的去留。
+- 决定：
+  - mid-dividend-increase-vol 暂停日频：近 6 个月（2026-05-29 起）19 笔，胜率 21%，每笔净 −4.31%、每笔超额 −4.57%，独有超额合计 −86.8，按信号日聚类 95% 区间 [−130.8, −42.2] 不跨 0，触发 L-253(e)。全期独有 205 笔超额 +132.3。
+  - 新增行情闸门 `ma60_below_1`：信号日全市场等权指数收盘 / MA60 < 1 才出票，切点固定为 1。写在 `STRATEGIES` 的 `market_gate`，`generate_picks` 选股前统一判断，关着记 `skipped: market_gate`（日状态 no_signal），比值取不到（≤0）记 `error: market_gate_unavailable`（data_error，安全网会补跑），不当成闸门关。数值取 `market_trend.trend_by_dates` 的 T 收盘值，回放与实盘同一份计算。
+  - 加闸门的 4 条（`output/halfyear_20261129/gate_eval.txt`，独有，全期合计 / 去掉最高 3 天 / 近 12 个月，不加 → 加）：mid-repurchase-plan +72 / −215 / +391 → +446 / +160 / +394（从退出名单恢复）；mid-repurchase-plan-underreact +348 / +93 / +487 → +382 / +189 / +359（近 12 个月少，但去前 3 天与每笔超额 +0.86 → +1.75 都更好）；mid-unlock-dip +165 / −19 / +113 → +257 / +85 / +209；mid-smallcap-reversal-weekly +484 / +18 / +222 → +523 / +141 / +222。不加：mid-dividend-increase、mid-incentive-option、预告类加了以后变差或没有这个规律（mid-incentive-option 全期 +793 → +431，mid-dividend-increase +891 → +840）。
+- 落地与核对（`output/mid-gate-20261129/`）：
+  - 回放：`replay4.py` 用 `rebuild_replay_picks.replay_midlong` 对 4 条按现行规则重做 2025-10-20～2026-11-27，271 天 0 错误 0 缺数，闸门关着的日子出票 0 张。与旧 replay（不带闸门）在闸门开着日子的票比对（`verify.py`）：旧 replay 闸门内的票新 replay 全部都有（208/208、79/79、80/80、18/20）；新 replay 多出来的票，回购两条是旧 replay 在实盘日（live/late）和 11-04 以后没有生成的日子（mid-repurchase-plan 31 + 66、mid-repurchase-plan-underreact 27），解禁先跌 2 只、小盘反转 4 只是闸门关着的日子不再占「已持有」名额后多选出来的。已平仓超额：mid-repurchase-plan-underreact 79 笔 +353.4（与旧 replay 闸门内完全相同）、mid-unlock-dip 68 笔 +255.2（旧 66 笔 +257.2）、mid-smallcap-reversal-weekly 20 笔 +263.0（旧 +221.7）、mid-repurchase-plan 228 笔 +706.7（旧 207 笔 +690.5）。
+  - 生产 picks（`swap_picks.py`）：4 条的旧 replay 批次 336 个移到 `backend/output/replay_archive/gate_ma60_20261129/`（不再计入 /mid、`ha.trades`、`goal_metrics`；要查旧版直接读该目录），换上新 replay 206 个；实盘批次 20 个（mid-repurchase-plan 11、mid-repurchase-plan-underreact 9，都落在 ma60<1 的日子）保留。mid-repurchase-plan-underreact 2025-10-20 的 late 批次落在 ma60=1.009 的日子，按现行规则不出票，一并移走。
+  - 研究段 `fullhist_research_trades.parquet`：`research_gate.py` 先备份为 `.bak_20261129_gate`，删去 4 条在闸门关着日子的行（mid-repurchase-plan-underreact 331 → 187、mid-smallcap-reversal-weekly 444 → 135），追加 mid-repurchase-plan 研究段（`rp_rebuild.parquet` 2022-04～2025-09 按闸门过滤，527 行）；`research_unlock.py` 备份为 `.bak_20261129_unlock`，追加原来缺失的 mid-unlock-dip 研究段（L-241 的 `cand_N1_unlock_after_drop.parquet` 2022-04～2025-09，406 行按闸门过滤后 270 行）。总行数 20504 → 20848。闸门值与生产 `trend_by_dates` 在 6 个抽查日逐日相等。
+  - `goal_metrics` 读数（17 条，新数据）：没有 fail；去重滚动超额 +2.57%，逐月为正 8/12。mid-repurchase-plan 独有 421 笔超额 +435.5；mid-unlock-dip 335 笔 +684.2；mid-smallcap-reversal-weekly 152 笔 +564.2；mid-repurchase-plan-underreact 恢复 mid-repurchase-plan 后独有只剩 25 笔（−2.1，样本不足未判）。它 266 笔里 89.8% 同日同票也被 mid-repurchase-plan 推，同票两种卖法几乎相同（净 +1132 对 +1132），账户（每票一份）去掉它净 −282、超额 +8，按 L-247(a)「净收益和超额都不降才退」保留。
+  - 指标卡：`scripts/midterm/market_gate_onboard_metrics.py` 按闸门后的全部逐笔重写 4 条的 `midterm_backtest_metrics.json`（研究段 0.07%；生产段每笔加回 0.20 换成 0.07% 口径），从 2022-04 起 5 段 + N3。近 12 个月：mid-repurchase-plan 228 笔每笔 +3.96%、超额 +3.10；mid-repurchase-plan-underreact 79 笔 +5.01 / +4.47；mid-unlock-dip 68 笔 +3.44 / +3.75；mid-smallcap-reversal-weekly 20 笔 +18.46 / +13.15。§282 卡都不达标（只有 5 段，`3a_phases` 要 6 段为正；小盘反转近 12 个月只有 20 笔），如实保留。
+- 事后选择的风险：
+  - 切点没有扫（固定为 1），但「哪一族加闸门」是看了 2022～2026 逐年两档结果后定的（L-254(a)(c)）：抄底类（回购预案、减持/解禁先跌、小盘反转）与 mid-dividend-increase 两档逐年一致，财报和预告类不一致。mid-dividend-increase 两档逐年一致却不加，是因为加了以后全期合计和近 12 个月都变少；这一步同样是看结果定的。
+  - 4 条的全期改善里，2022～2025 研究段是对不加闸门逐笔的过滤，闸门开着日子少占「已持有」名额而多选出的票没有补进来（生产段的新 replay 显示这部分只多 2～4 只，研究段同类偏差应当很小，没有逐笔验证）。
+  - 闸门不改善 2026-09～11 的绝对亏损（L-254(b)）：10 月 88% 的交易日闸门开着，加闸门的 4 条 9 月起仍为负。
+- 永久规则：
+  - **(a) 中线行情闸门只能写成 `STRATEGIES` 的 `market_gate` 参数，由 `generate_picks` 统一判断，数值与回放同用 `market_trend.trend_by_dates`；不在各候选函数里各写一份。比值取不到时记数据异常，不放行也不当成闸门关。**
+  - **(b) 策略加或改闸门后，必须同时做三件事：按现行规则重做 2025-10-20 起的 replay 并替换生产目录里的旧 replay（实盘批次只保留落在闸门开着日子的）；研究段逐笔按同一闸门过滤；重写指标卡。三者缺一，/mid、`goal_metrics` 与研究段的口径就不一致。**
+  - **(c) 2027 年起带闸门的 4 条实盘单独跟踪；2027-06 底按 L-253 用 2027 年实盘复核闸门是否有效（闸门开着日子的独有超额合计为负且区间不跨 0，就去掉闸门或退出）。**
+- 吸收位置：`backend/app/services/midterm_service.py`（`MARKET_GATES`、`market_gate_state`、`_generate_picks_loop` 闸门判断、`classify_daily_status`、4 条的 `market_gate` 与 summary、`NON_SUE_CULL_PROTECTED` 加 mid-repurchase-plan、`NON_SUE_NEAR_DUP_DEMOTE_REASONS` 加 mid-dividend-increase-vol）、`backend/scripts/midterm/market_gate_onboard_metrics.py`、`backend/app/services/midterm_backtest_metrics.json`、`backend/tests/test_midterm_market_gate.py`、`backend/tests/test_midterm_api_fields.py`、`README.md`、`CLAUDE.md`。
+- 相关：L-224、L-247、L-250、L-252(f)、L-253、L-254。
