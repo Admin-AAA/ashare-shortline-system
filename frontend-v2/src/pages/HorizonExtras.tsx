@@ -7,6 +7,7 @@ const SKIP_CN: Record<string, string> = {
   slots_full: "持仓名额已满，今天不开新仓",
   all_held: "候选股都已在持有中，不重复买入",
   small_cap_below_ma20: "小盘指数在 20 日均线下方，按规则暂停开新仓",
+  market_gate: "全市场等权指数在 60 日均线上方，行情闸门关着，今天不出票",
 };
 const pct = (v?: number | null) => (v == null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(2)}%`);
 const pnl = (v?: number | null) => (v == null ? "" : v > 0 ? "hz-up" : v < 0 ? "hz-down" : "");

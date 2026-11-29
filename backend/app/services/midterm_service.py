@@ -77,11 +77,12 @@ STRATEGIES: dict[str, dict[str, Any]] = {
     "mid-smallcap-reversal-weekly": {
         "name": "小盘超跌反转周度（小盘趋势过滤，持20日）",
         "horizon": "mid",
-        "summary": "每个周五收盘后，先取与「小市值周度」相同的合格股（剔除ST、北交所、亏损股、上市不足一年、20日均成交额<3000万）里总市值最小的400只（即小盘指数成分），再在其中挑近20个交易日跌幅最大的10只（小盘里被错杀、最可能反弹的一批，与「最小10只」「低价」「高股息」「低市销率」几乎不重合），下周一开盘买入、持有20个交易日；小盘指数在20日均线下方时不开新仓。",
+        "summary": "每个周五收盘后，先取与「小市值周度」相同的合格股（剔除ST、北交所、亏损股、上市不足一年、20日均成交额<3000万）里总市值最小的400只（即小盘指数成分），再在其中挑近20个交易日跌幅最大的10只（小盘里被错杀、最可能反弹的一批，与「最小10只」「低价」「高股息」「低市销率」几乎不重合），下周一开盘买入、持有20个交易日；小盘指数在20日均线下方时不开新仓。行情闸门：只在信号日全市场等权指数收盘低于其60日均线（mkt_eqw_ma60_ratio<1，切点固定为1）时出票，否则当天不出票（L-256）。",
         "kind": "smallcap_rev",
         "guard": True,
         "top_n": 10,
         "hold_days": 20,
+        "market_gate": "ma60_below_1",
         "schedule": "weekly",
     },
     # §91 事件型（scripts/midterm/lt_research12.py 预注册 6 版中达标的 2 版；同市值五分位对照算超额；mid 版 §100 加金额≥0.5%）
@@ -89,10 +90,11 @@ STRATEGIES: dict[str, dict[str, Any]] = {
         # §100 预注册 RP_r05（scripts/midterm/lt_research18.py，未调参）：在 §91 R_plan_h20 基础上只保留金额上限≥总市值0.5%的预案
         "name": "回购预案事件（金额≥市值0.5%，持20日）",
         "horizon": "mid",
-        "summary": "每个交易日盘后，扫描上一交易日收盘后至今新发布的股票回购「预案」公告（同一股票365天内只取第一次），只保留回购金额上限≥总市值0.5%的（剔除象征性小额回购），剔除ST、北交所、上市不足250个交易日、20日均成交额<5000万；按回购金额上限占总市值比例从高到低，次日开盘买入，各持有20个交易日。不限同时持有数量；每天新推荐数量有上限（每个策略每日最多 5 只，系统配置可调），当天信号超出时按上述排序取前几只买入。",
+        "summary": "每个交易日盘后，扫描上一交易日收盘后至今新发布的股票回购「预案」公告（同一股票365天内只取第一次），只保留回购金额上限≥总市值0.5%的（剔除象征性小额回购），剔除ST、北交所、上市不足250个交易日、20日均成交额<5000万；按回购金额上限占总市值比例从高到低，次日开盘买入，各持有20个交易日。不限同时持有数量；每天新推荐数量有上限（每个策略每日最多 5 只，系统配置可调），当天信号超出时按上述排序取前几只买入。行情闸门：只在信号日全市场等权指数收盘低于其60日均线（mkt_eqw_ma60_ratio<1，切点固定为1）时出票，否则当天不出票（L-256）。",
         "kind": "repurchase",
         "min_ratio": 0.005,
         "hold_days": 20,
+        "market_gate": "ma60_below_1",
         "schedule": "daily",
     },
     # §364 回购预案弱反应（scripts/shortline_research/rpu_s364.py RPU_h5；§282 短线 8 段全过；2026-11-01 上线）
@@ -110,10 +112,11 @@ STRATEGIES: dict[str, dict[str, Any]] = {
     "mid-repurchase-plan-underreact": {
         "name": "回购预案弱反应（金额≥市值0.5%，持20日）",
         "horizon": "mid",
-        "summary": "每个交易日盘后，在「回购预案金额≥市值0.5%」事件池上，只保留信号日涨跌落在−1%~+2%、且收盘未封涨停的票；按信号日涨跌从低到高（越弱反应优先），次日开盘买入，各持有20个交易日。不限同时持有数量；每天新推荐数量有上限（默认5只）。思路：短线 RPU 持5已上线；§461 证中线持20 亦达标。与 mid-repurchase-underreact（持5）仅持有期不同。",
+        "summary": "每个交易日盘后，在「回购预案金额≥市值0.5%」事件池上，只保留信号日涨跌落在−1%~+2%、且收盘未封涨停的票；按信号日涨跌从低到高（越弱反应优先），次日开盘买入，各持有20个交易日。不限同时持有数量；每天新推荐数量有上限（默认5只）。思路：短线 RPU 持5已上线；§461 证中线持20 亦达标。与 mid-repurchase-underreact（持5）仅持有期不同。行情闸门：只在信号日全市场等权指数收盘低于其60日均线（mkt_eqw_ma60_ratio<1，切点固定为1）时出票，否则当天不出票（L-256）。",
         "kind": "repurchase_underreact",
         "min_ratio": 0.005,
         "hold_days": 20,
+        "market_gate": "ma60_below_1",
         "schedule": "daily",
     },
     # §993 回购预案/期权激励 × 公告前深跌（scripts/shortline_research/sev_s992.py CATA_DIP_h10；预注册 b8c4f637；
@@ -132,11 +135,12 @@ STRATEGIES: dict[str, dict[str, Any]] = {
     "mid-unlock-dip": {
         "name": "大比例解禁落地×解禁前已跌（持20日）",
         "horizon": "mid",
-        "summary": "每个交易日盘后，找当天（含上一交易日收盘后到当天之间的非交易日）解禁的票：同一天所有解禁股东合计占总股本≥5%，且解禁日收盘前20个交易日复权跌幅≥10%。剔除ST、北交所、上市不足250个交易日、20日均成交额<5000万；按解禁占总股本比例从高到低，次日开盘买入，各持有20个交易日。每天新推荐数量有上限（默认5只）。思路：解禁抛压在解禁前已被提前卖出，落地后卖压出尽。解禁日通常提前约两周公告（解禁日历），当晚可见。回测里解禁前没跌的同类事件没有超额，解禁前上涨的为负。",
+        "summary": "每个交易日盘后，找当天（含上一交易日收盘后到当天之间的非交易日）解禁的票：同一天所有解禁股东合计占总股本≥5%，且解禁日收盘前20个交易日复权跌幅≥10%。剔除ST、北交所、上市不足250个交易日、20日均成交额<5000万；按解禁占总股本比例从高到低，次日开盘买入，各持有20个交易日。每天新推荐数量有上限（默认5只）。思路：解禁抛压在解禁前已被提前卖出，落地后卖压出尽。解禁日通常提前约两周公告（解禁日历），当晚可见。回测里解禁前没跌的同类事件没有超额，解禁前上涨的为负。行情闸门：只在信号日全市场等权指数收盘低于其60日均线（mkt_eqw_ma60_ratio<1，切点固定为1）时出票，否则当天不出票（L-256）。",
         "kind": "unlock_dip",
         "min_float_ratio": 5.0,
         "max_r20": -0.10,
         "hold_days": 20,
+        "market_gate": "ma60_below_1",
         "schedule": "daily",
     },
     # L-252 大比例减持公告×公告前已跌（output/mid-newsignal-20261127/cands5.py N3；预注册参数，2026-11-29 上线）
@@ -1079,7 +1083,8 @@ NON_SUE_CULL_PROTECTED: tuple[str, ...] = (
     "mid-earnings-accel-dip",
     # 2026-11-28 新增（L-241）：大比例解禁落地×解禁前已跌，相对现役 29 条的独有信号全期扣费合计为正。
     "mid-unlock-dip",
-    "mid-dividend-increase-vol",
+    # 2026-11-29 从退出名单恢复（L-256）：加 ma60_below_1 行情闸门后全期独有超额 +446、去掉最高 3 天 +160、近 12 个月 +394。
+    "mid-repurchase-plan",
     # 2026-11-28 全期复核恢复（L-240）：相对其余现役的独有信号全期扣费合计为正、0.27% 费用下仍为正。
     # 除 mid-repurchase-underreact 与 mid-smallcap-dividend-weekly 外超额合计为负，是观察项。
     "mid-forecast-preincrease-vol",
@@ -1104,6 +1109,8 @@ NON_SUE_NEAR_DUP_DEMOTE_REASONS: dict[str, str] = {
     "mid-tad-etd-vol": "全期（2022-04 起研究逐笔 + 2025-10 起生产结算）独有信号 486 笔，扣费净合计 +226.8pp、超额合计 -73.4pp（-0.15%/笔）。2026-11-28 规则改为超额为正才留（L-250），按迭代第 14 轮退出；去掉后去重总账净 -226.8pp、超额 +73.4pp。",
     "mid-earnings-accel-vol": "全期（2022-04 起研究逐笔 + 2025-10 起生产结算）独有信号 278 笔，扣费净合计 -90.0pp、超额合计 -23.1pp（-0.08%/笔）。2026-11-28 规则改为超额为正才留（L-250），按迭代第 15 轮退出；去掉后去重总账净 +71.8pp、超额 +25.3pp。",
     "mid-ea-td-vol": "全期（2022-04 起研究逐笔 + 2025-10 起生产结算）独有信号 267 笔，扣费净合计 +374.1pp、超额合计 -118.4pp（-0.44%/笔）。2026-11-28 规则改为超额为正才留（L-250），按迭代第 16 轮退出；去掉后去重总账净 -409.4pp、超额 +108.6pp。",
+    # 2026-11-29 按 L-253(e) 暂停（L-256）：近 6 个月独有超额为负且区间不跨 0。
+    "mid-dividend-increase-vol": "分红上调∩放量（持20日）。近 6 个月（2026-05-29 起）出手 19 笔，胜率 21%，每笔净 −4.31%、每笔超额 −4.57%，独有超额合计 −86.8pp，按信号日聚类 95% 区间 [−130.8, −42.2] 不跨 0，触发 L-253(e)，2026-11-29 暂停日频（L-256）。全期独有 205 笔超额合计 +132.3pp；定义、回测指标卡与历史批次保留。",
     # 2026-11-29 用户决定暂停日频（L-252）：全期独有超额为正，但上线回补的最近 3 个月连续大亏。
     "mid-reduce-dip": "大比例减持公告×公告前已跌（L-252）。全期（2022-04 起研究逐笔 + 2025-10 起生产结算）独有信号 1842 笔，超额合计 +1378.8pp；但 2026-08-26 起生产回补 92 笔胜率 20%、每笔净 -10.58%、每笔超额 -3.59%。用户 2026-11-29 决定暂停日频出票，2027-01 底按 L-252(e) 复核是否恢复；定义、回测指标卡、研究段逐笔与历史批次保留，晚间减持事件增量拉取照常。",
     # 2026-11-26 新增（LIVE formal 5064 笔扣费净收益 + 同期同持有期全市场基准超额，L-219 口径）：
@@ -1122,7 +1129,6 @@ NON_SUE_NEAR_DUP_DEMOTE_REASONS: dict[str, str] = {
     "mid-turn-days-vol": "营业周期缩短∩放量。全期（2022-04 起）独有信号扣费净收益合计为负（约 −185%），去掉不少赚，退出。",
     "mid-ea-cas-vol": "业绩加速∩流动资产占比上升∩放量。全期（2022-04 起）独有信号扣费净收益合计约 −40%、超额为负，去掉不少赚，退出；业绩加速放量与流动资产占比放量仍各自出票。",
     # 2026-11-28 全期复核（L-240；output/research/fullhist-retire-20261127/audit2.txt），相对现役的独有信号：
-    "mid-repurchase-plan": "回购预案全量母集。全期独有 153 笔扣 0.07% 合计 +24%，按生产 0.27% 费用合计 −6%，扣真实成本后不赚，维持退出。",
     "mid-forecast-preincrease": "预增全量母集。单独看全期独有 89 笔 +111%，但与恢复的预增放量版重叠后只剩 36 笔，0.27% 费用下 −0.3%，维持退出。",
     "mid-incentive-underreact": "期权激励再套弱反应硬过滤。全期独有 0 笔，推的票现役期权宽池与放量版全部覆盖，维持退出。",
     "mid-tad-vol": "有形资产/负债∩放量。单独看全期独有 329 笔 +103%（生产段 −95%），与恢复的 mid-tad-etd-vol 重叠后剩 30 笔、合计 −64%，维持退出。",
@@ -1398,6 +1404,24 @@ def _small_cap_guard_uncached(db, as_of: str, window: int) -> dict[str, Any]:
         levels.append(level)
     ma = sum(levels[-window:]) / window
     return {"on": levels[-1] > ma, "index": round(levels[-1], 4), "ma20": round(ma, 4)}
+
+
+# 行情闸门（L-253(a)、L-256）：策略定义里写 "market_gate": <名字>，generate_picks 在选股前统一判断，
+# 关着就记 skipped:market_gate、当天不出票。数值取 market_trend.trend_by_dates 的 T 收盘值，回放和实盘同一份计算。
+# ma60_below_1：全市场等权指数收盘 / 其 60 日均线 < 1（切点固定为 1，不扫阈值）。比值为 0 表示历史不足 60 个交易日或取数失败，
+# 这时记取数异常（data_error），不出票也不当成「闸门关」。
+MARKET_GATES: dict[str, dict[str, Any]] = {
+    "ma60_below_1": {"field": "mkt_eqw_ma60_ratio", "below": 1.0,
+                     "label": "全市场等权指数低于 60 日均线（收盘/MA60 < 1）"},
+}
+
+
+def market_gate_state(db, as_of: str, gate: str) -> dict[str, Any]:
+    from app.services.market_trend import trend_by_dates
+
+    spec = MARKET_GATES[gate]
+    v = float((trend_by_dates(db, [as_of]).get(as_of) or {}).get(spec["field"]) or 0.0)
+    return {"gate": gate, "field": spec["field"], "value": round(v, 6), "open": 0.0 < v < spec["below"]}
 
 
 def _held_codes(db, sid: str, as_of: str) -> set[str]:
@@ -2491,6 +2515,15 @@ def _generate_picks_loop(db, as_of: str, d, force: bool, horizon, strategy_ids, 
                     logger.warning("%s %s 依赖数据未就绪，今天不出票：%s", as_of, sid, g["reason"])
                     result[sid] = blocked_raw(g)
                     continue
+        if meta.get("market_gate"):
+            mg = market_gate_state(db, as_of, meta["market_gate"])
+            if mg["value"] <= 0:
+                # 比值取不到（历史不足或取数失败）：记取数异常，安全网补跑时重判，不当成「闸门关」静默跳过
+                result[sid] = {"error": "market_gate_unavailable", **mg}
+                continue
+            if not mg["open"]:
+                result[sid] = {"skipped": "market_gate", **mg}
+                continue
         result["__current__"] = sid
         if meta.get("kind") in ("lowturn_lowvol", "dividend_lowvol"):
             cand_fn = lowturn_lowvol_candidates if meta["kind"] == "lowturn_lowvol" else dividend_lowvol_candidates
@@ -3655,7 +3688,7 @@ def classify_daily_status(raw: Any) -> str:
             return "slots_full"
         if sk == "not_signal_day":
             return "not_signal_day"
-        if sk in ("all_held", "small_cap_below_ma20"):
+        if sk in ("all_held", "small_cap_below_ma20", "market_gate"):
             return "no_signal"
     return "data_error"
 

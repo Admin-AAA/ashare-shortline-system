@@ -138,9 +138,9 @@ def test_sue_ladder_daily_pool_is_baseline_only(tmp_path, monkeypatch):
     assert live_sue == champs
     assert demoted <= set(ms.RETIRED_STRATEGIES)
     assert set(ms.SUE_LADDER_DEMOTE_REASONS) == demoted
-    for sid in ("mid-repurchase-plan-underreact", "mid-incentive-option"):
+    for sid in ("mid-repurchase-plan-underreact", "mid-incentive-option", "mid-repurchase-plan"):
         assert sid in ms.STRATEGIES
-    for sid in ("mid-repurchase-plan", "mid-tad-vol", "mid-turn-days-vol", "mid-forecast-beat-underreact", "mid-incentive-vol",
+    for sid in ("mid-tad-vol", "mid-turn-days-vol", "mid-forecast-beat-underreact", "mid-incentive-vol",
                 "mid-repurchase-underreact", "mid-sue-accel-vol"):
         assert sid not in ms.STRATEGIES and sid in ms.RETIRED_STRATEGIES
     overview = {s["id"] for s in ms.strategies_overview("mid", db=None)}
@@ -173,13 +173,14 @@ def test_non_sue_near_dup_cull_leaves_champions(tmp_path, monkeypatch):
                   "mid-forecast-turnaround", "mid-ncs-td-vol", "mid-forecast-slight-vol", "mid-forecast-slight",
                   "mid-cas-vol", "mid-sales-exp-vol", "mid-sales-exp-drop", "mid-tad-etd-vol",
                   "mid-earnings-accel-vol", "mid-ea-td-vol"}
-    restored = {"mid-repurchase-incentive-dip", "mid-earnings-accel-dip", "mid-dividend-increase-vol",
-                "mid-forecast-preincrease-vol", "mid-smallcap-dividend-weekly"}
-    # 2026-11-29 用户决定 mid-reduce-dip 暂停日频（L-252）：32 → 33
+    restored = {"mid-repurchase-incentive-dip", "mid-earnings-accel-dip",
+                "mid-forecast-preincrease-vol", "mid-smallcap-dividend-weekly", "mid-repurchase-plan"}
+    # 2026-11-29 用户决定 mid-reduce-dip 暂停日频（L-252）：32 → 33；
+    # 同日 L-256 恢复带闸门的 mid-repurchase-plan、按 L-253(e) 暂停 mid-dividend-increase-vol：33 → 33
     assert len(demoted) == 33 and len(champs) == 2
-    assert excess_cut <= demoted and "mid-reduce-dip" in demoted
+    assert excess_cut <= demoted and {"mid-reduce-dip", "mid-dividend-increase-vol"} <= demoted
     assert {"mid-ea-cas-vol", "mid-turn-days-vol", "mid-earnings-accel", "mid-fina-exp-drop",
-            "mid-repurchase-plan", "mid-forecast-preincrease", "mid-tad-vol", "mid-etd-vol",
+            "mid-forecast-preincrease", "mid-tad-vol", "mid-etd-vol",
             "mid-incentive-vol", "mid-forecast-beat-underreact"} <= demoted
     assert restored <= protected and not restored & demoted
     assert not demoted & champs and not demoted & protected and not demoted & sue
@@ -204,6 +205,7 @@ def test_non_sue_near_dup_cull_leaves_champions(tmp_path, monkeypatch):
     # 2026-11-28 第二轮：SUE 基线 mid-sue-accel-vol 与持 5 日的 mid-repurchase-underreact 按重复退役（L-247）：35 → 33。
     # 2026-11-28 用户定「超额为正才留」：全期独有信号超额合计为负的 16 条迭代退出（L-250）：33 → 17。
     # 2026-11-29 新增 mid-reduce-dip（L-252）后同日由用户决定暂停日频，仍是 17。
+    # 2026-11-29 L-256：恢复 mid-repurchase-plan（带行情闸门）、暂停 mid-dividend-increase-vol，仍是 17。
     assert len(live_mid) == 17
     assert restored <= live_mid
     assert live_mid & sue == sue
@@ -211,7 +213,7 @@ def test_non_sue_near_dup_cull_leaves_champions(tmp_path, monkeypatch):
     assert live_mid == overview
     assert not demoted & overview
     monkeypatch.setattr(ms, "OUT_DIR", tmp_path / "picks")
-    assert ms.generate_picks(None, "2026-11-03", strategy_ids=["mid-repurchase-plan"]) == {}
+    assert ms.generate_picks(None, "2026-11-03", strategy_ids=["mid-dividend-increase-vol"]) == {}
     assert ms.generate_picks(None, "2026-11-03", strategy_ids=["mid-tad-vol"]) == {}
     rows = ms.non_sue_near_dup_rejected_rows()
     assert rows[0]["name"].startswith("非 SUE 近重复")
@@ -228,7 +230,7 @@ def test_next_batch_note(tmp_path, monkeypatch):
     monkeypatch.setattr(ms, "_next_month_end_trade_date", lambda db, today=None: "2026-10-30")
     # 无批次：全部前缀尚未出票
     notes = {s["id"]: s["next_batch_note"] for s in ms.strategies_overview("mid", db=None)}
-    assert "mid-repurchase-plan" not in notes
+    assert "mid-repurchase-underreact" not in notes
     assert notes["mid-repurchase-plan-underreact"] == "尚未出票；每个交易日盘后（21:30）选股，次日开盘买"
     assert notes["mid-small-cap-weekly"] == "尚未出票；每个周五收盘后选股，次日开盘买"
     assert "mid-block-trade-premium" not in notes  # 2026-11-28 超额门槛退出日频（L-250）
@@ -249,15 +251,15 @@ def test_retired_strategies_not_in_horizon_lists(tmp_path, monkeypatch):
     名称查「现役→已下线」表，不显示英文 id；历史文件按 strategy_id 显式查询仍可读，持有期按 60 日。"""
     monkeypatch.setattr(ms, "OUT_DIR", tmp_path)
     d = "2026-10-14"
-    for sid in ("mid-repurchase-plan-underreact", "mid-repurchase-plan", "long-dividend-lowvol",
+    for sid in ("mid-repurchase-plan-underreact", "mid-repurchase-underreact", "long-dividend-lowvol",
                 "long-repurchase-big", "long-lowturn-lowvol", "mystery-strategy"):
         (tmp_path / f"{d}_{sid}.json").write_text(json.dumps(
             {"strategy_id": sid, "signal_date": d, "picks": [{"code": "000001", "ratio": 0.02}]}))
     monkeypatch.setattr(ms, "_realize", lambda db, c, dd, h: {"status": "pending"})
     mid = ms.list_picks_page(None, None, "mid", page=1, page_size=30)
     assert [b["strategy_id"] for b in mid["batches"]] == ["mid-repurchase-plan-underreact"]
-    rp = ms.list_picks_page(None, "mid-repurchase-plan", None, 1, 30)["batches"][0]
-    assert rp["strategy_name"] == ms.RETIRED_STRATEGIES["mid-repurchase-plan"]["name"] and rp["hold_days"] == 20
+    rp = ms.list_picks_page(None, "mid-repurchase-underreact", None, 1, 30)["batches"][0]
+    assert rp["strategy_name"] == ms.RETIRED_STRATEGIES["mid-repurchase-underreact"]["name"] and rp["hold_days"] == 5
     lng = ms.list_picks_page(None, None, "long", page=1, page_size=30)
     assert [b["strategy_id"] for b in lng["batches"]] == ["long-dividend-lowvol"]
     # §338 下线后历史文件保留，按 id 显式查询仍可读、持有期仍按 60 日结算

@@ -269,7 +269,7 @@ const RUN_STATUS: Record<string, [string, string]> = {
   ok: ["已出票", "blue"], no_signal: ["无信号", "gray"], data_error: ["数据异常", "amber"], slots_full: ["仓位已满", "gray"], not_signal_day: ["非选股日", "gray"],
 };
 const DETAIL_CN: Record<string, string> = {
-  slots_full: "持仓名额已满", all_held: "候选都已在持有中", small_cap_below_ma20: "小盘指数在 20 日线下", not_signal_day: "", no_data: "当天数据未就绪",
+  slots_full: "持仓名额已满", all_held: "候选都已在持有中", small_cap_below_ma20: "小盘指数在 20 日线下", market_gate: "市场在 60 日线上方，闸门关", not_signal_day: "", no_data: "当天数据未就绪",
 };
 
 export function HorizonRunsPage({ horizon }: { horizon: H }) {
