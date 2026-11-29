@@ -2512,3 +2512,19 @@ W3 45/**64.44%**/**PF2.158**/Σ+84.6/**MDD−7.16** —— 三窗仍全部达标
   - **(f) 新策略上线时，研究段逐笔必须同时并入 `fullhist_research_trades.parquet`，否则 `goal_metrics` 只按上线回补的几个月判全期。**
 - 吸收位置：`backend/app/services/midterm_service.py`（`STRATEGIES["mid-reduce-dip"]`、`reduce_dip_candidates`、`generate_picks` 分支、`annotate_pick`、`NON_SUE_CULL_PROTECTED`）、`backend/app/services/holdertrade_de_refresh.py` + `scheduler_service._refresh_holdertrade_de`（21:00 晚间补数后、补跑出票前）、`backend/app/services/strategy_data_readiness.py`（`holdertrade_de` 依赖）、`backend/app/services/data_quality_monitor.py`（减持事件 parquet 改为线上日频巡检）、`backend/scripts/midterm/reduce_dip_onboard_metrics.py`、`backend/app/services/midterm_backtest_metrics.json`、`backend/tests/test_midterm_reduce_dip.py`、`README.md`、`CLAUDE.md`。
 - 相关：L-241、L-242、L-244、L-250、L-231（回避过滤方向不变）、L-220。
+
+## L-253 上线与去留门槛改为「按策略自己出手的行情评估」：不要求全期每段都赚，要求出手的那些天合计跑赢、近期仍有效、不靠几天撑起
+
+- 状态：active（DECISION，2026-11-29；用户把门槛交给 team-lead 定，覆盖 L-250(a) 的「全期独有超额合计为正」单一条件）。
+- 适用：中线、短线所有新策略上线与现役去留。
+- 背景：用户指出有的策略本来就只在熊市或牛市有效，要求全期每段都赚不合理；同时只看近 12 个月也不行（龙头首阴近 12 个月超额 +55、全期 −59；mid-reduce-dip 2022～2025 每年为正、最近 3 个月每笔 −10.58%）。
+- 永久规则：
+  - **(a) 评估对象是策略实际会出手的票。** 熊市或牛市专用的策略，必须在规则里写明可在信号日收盘前判断的行情闸门（例如 rsi6-capitulation 只在恐慌日出手，或用 mkt_eqw_ma60_ratio 判断多空），只有这样它在不适合的行情里才不出票。没有闸门的策略在所有行情里都出票，评估就按所有行情算，不能事后挑「它擅长的那段」。
+  - **(b) 条件 1，有效性：** 策略出手的全部历史（中线 2022-04 起，短线 2024-01 起；数据不够长的从可得起点算）独有信号扣费超额合计为正，且独有 ≥30 笔。
+  - **(c) 条件 2，不靠几天：** 去掉超额最高的 3 个信号日后合计仍 ≥0。
+  - **(d) 条件 3，现在仍有效：** 近 12 个月内，策略出手过的信号日超额合计 ≥0。近 12 个月它的行情没出现、出手不足 10 笔的，这一条不判，只看 (b)(c)，并标为「近期无样本」。
+  - **(e) 退出与暂停：** 现役策略近 6 个月出手的超额合计为负，且按信号日聚类的 95% 区间不跨 0，暂停日频出票并复核；实盘超额连续 3 个月为负，同样暂停复核。
+  - **(f) 报告必须同时给：** 全期与近 12 个月的笔数、胜率、每笔净收益、每笔超额、按年超额、去掉最高 3/5 天后的合计、信号日数，以及策略的行情闸门（没有就写「全行情」）。
+- 按本规则重判（2026-11-29）：放量突破平台全期 +119.8、去前 3 日 +21.7、近 12 个月 +62.9，通过；龙头首阴全期 −59，不过；陈小群近 12 个月为正但近 4 个月回放与实盘都为负，按 (e) 不恢复（用户亦定不恢复）；mid-reduce-dip 全期为正、但近 6 个月超额为负，按 (e) 暂停（与用户决定一致）。
+- 吸收位置：`CLAUDE.md` 策略治理「上线与去留门槛」一条；`backend/app/services/goal_metrics.py` 的判定后续按本条改。
+- 相关：L-219、L-225、L-236(a)、L-250（被本条覆盖的部分是「只看全期合计」）、L-251(a)、L-252。
