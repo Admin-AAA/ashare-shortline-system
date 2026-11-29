@@ -6,7 +6,7 @@ import pytest
 from app.db.alembic_runtime import get_alembic_health, upgrade_database
 
 
-HEAD_REVISION = "0036_daily_kbars_fingerprint_index"
+HEAD_REVISION = "0037_daily_kbars_market_trend_index"
 
 
 def test_upgrade_database_creates_schema_and_is_idempotent() -> None:
