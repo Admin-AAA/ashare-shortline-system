@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { api } from "../api/client";
 import type { RecommendationHistoryResponse } from "../types";
-import { exitReasonLabel, formatApiDateTime, isOutcomeSettled, setupLabel } from "../utils/display";
+import { bucketLabel, exitReasonLabel, formatApiDateTime, isOutcomeSettled, setupLabel } from "../utils/display";
 import { strategyShortName } from "../ui/strategyRules";
 import { QualityChip, ShortStrip, type StrategyQuality } from "../components/StrategyQuality";
 import { EmptyState, ErrorPage, PageSkeleton } from "../components/StateViews";
@@ -74,13 +74,14 @@ export function BatchReviewPage() {
     () => new Map(stratList.map((s) => [s.skill_id, (s as { quality?: StrategyQuality | null }).quality ?? null])),
     [stratList],
   );
-  // 批次头显示策略：优先用数据里出现的策略 id 映射中文名（接口名单可能还没刷新到最新），兜底静态短名。
-  const stratName = (id: string) => nameById.get(id) ?? strategyShortName(id);
+  // 批次头显示策略：现役策略取 /api/strategies 的中文名；已退役的历史策略走 display.ts 的 BUCKET_LABELS 兜底。
+  const stratName = (id: string) => nameById.get(id) ?? bucketLabel(id, strategyShortName(id));
 
   // 各策略已平仓汇总：按 skill_breakdown 命中归属（与中线的「按策略」一致），只算已平仓的逐笔。
   // 风格标签来自回测 quality，每笔收益来自真实/回放结算，两者分开标注。
   const byStrategy = useMemo(() => {
-    const map = new Map<string, { id: string; name: string; quality: StrategyQuality | null; n: number; win: number; sum: number; rets: number[] }>();
+    const active = new Set(stratList.map((s) => s.skill_id));
+    const map = new Map<string, { id: string; name: string; quality: StrategyQuality | null; retired: boolean; n: number; win: number; sum: number; rets: number[] }>();
     for (const it of scoped) {
       const s = statusOf(it);
       if (s.key !== "closed") continue;
@@ -88,14 +89,15 @@ export function BatchReviewPage() {
       if (r == null) continue;
       const sid = it.bucket;
       if (!sid) continue;
-      const cur = map.get(sid) ?? { id: sid, name: stratName(sid), quality: qualityById.get(sid) ?? null, n: 0, win: 0, sum: 0, rets: [] };
+      const cur = map.get(sid) ?? { id: sid, name: stratName(sid), quality: qualityById.get(sid) ?? null, retired: !active.has(sid), n: 0, win: 0, sum: 0, rets: [] };
       cur.n += 1; cur.sum += r; cur.rets.push(r); if (r > 0) cur.win += 1;
       map.set(sid, cur);
     }
+    // 现役在前（按每笔平均降序），已退役的沉底单列。
     return [...map.values()]
       .map((x) => ({ ...x, avg: x.sum / x.n, median: medianOf(x.rets) }))
-      .sort((a, b) => b.avg - a.avg);
-  }, [scoped, nameById, qualityById]);
+      .sort((a, b) => (a.retired === b.retired ? b.avg - a.avg : a.retired ? 1 : -1));
+  }, [scoped, nameById, qualityById, stratList]);
 
   const batches = useMemo(() => {
     const items = scoped;
@@ -247,7 +249,7 @@ function StrategySummary({
   rows,
   loading,
 }: {
-  rows: { id: string; name: string; quality: StrategyQuality | null; n: number; win: number; avg: number; median: number | null }[];
+  rows: { id: string; name: string; quality: StrategyQuality | null; retired: boolean; n: number; win: number; avg: number; median: number | null }[];
   loading: boolean;
 }) {
   if (loading && !rows.length) return <div className="card" style={{ padding: 14 }}><span className="muted small">加载各策略收益…</span></div>;
@@ -263,8 +265,8 @@ function StrategySummary({
           <thead><tr><th>策略</th><th>风格</th><th className="n">已平仓</th><th className="n">胜率</th><th className="n">每笔平均</th><th className="n">每笔中位数</th></tr></thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={r.id}>
-                <td>{r.name}</td>
+              <tr key={r.id} style={r.retired ? { opacity: 0.7 } : undefined}>
+                <td>{r.name}{r.retired && <span className="tag tag--gray" style={{ marginLeft: 6 }}>已退役</span>}</td>
                 <td><QualityChip quality={r.quality} /></td>
                 <td className="n num">{r.n}</td>
                 <td className="n num">{r.n ? `${Math.round((r.win / r.n) * 100)}%` : "—"}</td>
