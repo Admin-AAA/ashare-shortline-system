@@ -51,3 +51,27 @@ def test_day_memo_copies_rows(db, monkeypatch):
     second = load_auxiliary_feature_views(db, ["600001"], trade_date=DAY)
     assert second["capital_flows"]["600001"]["main_net_inflow_yi"] == 1.5
     assert second["concept_sectors"]["600001"][0]["sector_name"] == "甲"
+
+
+def test_inspect_from_preload_matches_sql(db, monkeypatch):
+    from app.models.market import PledgeStat
+
+    from app.services.auxiliary.application import run_auxiliary_application
+
+    db.add_all([
+        PledgeStat(code="600001", end_date="2026-05-22", pledge_count=1, unrest_pledge=1.0, rest_pledge=2.0, pledge_ratio=3.0),
+        PledgeStat(code="600001", end_date="2026-06-12", pledge_count=1, unrest_pledge=1.0, rest_pledge=2.0, pledge_ratio=4.0),
+        PledgeStat(code="600002", end_date="2026-06-05", pledge_count=1, unrest_pledge=1.0, rest_pledge=2.0, pledge_ratio=5.0),
+    ])
+    db.flush()
+    codes = ["600001", "600002", "600003"]
+
+    def coverage(on):
+        monkeypatch.setitem(sa._REPLAY_PRELOAD, "on", on)
+        for k in ("day_memo", ("inspect_rows", "pledge_stats"), "pledge"):
+            monkeypatch.delitem(sa._REPLAY_PRELOAD, k, raising=False)
+        res = run_auxiliary_application(db, instruments=codes, trade_date=DAY, refresh=False, datasets=["pledge_stat"])
+        return res.feature_views["coverage"]["pledge_stat"], res.orchestrated.results[0].refresh
+
+    assert coverage(True) == coverage(False)
+    assert coverage(True)[0]["covered_instruments"] == ("600001", "600002")

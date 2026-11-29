@@ -159,12 +159,17 @@ def _freshness_upper_bound(column: Any, trade_date: date) -> Any:
 
     格式由 schema 决定：String(10) 存 ISO 日、String(8) 存 YYYYMMDD、String(6) 存 YYYYMM。
     """
+    return column <= _freshness_bound_value(column, trade_date)
+
+
+def _freshness_bound_value(column: Any, trade_date: date) -> str:
+    """_freshness_upper_bound 的右值（同一格式规则）。"""
     length = getattr(column.type, "length", None)
     if length == 6:
-        return column <= trade_date.strftime("%Y%m")
+        return trade_date.strftime("%Y%m")
     if length == 8:
-        return column <= _compact_day(trade_date)
-    return column <= trade_date.isoformat()
+        return _compact_day(trade_date)
+    return trade_date.isoformat()
 
 
 def pledge_rows_from_frame(frame: Any, wanted: set[str]) -> list[dict[str, Any]]:
@@ -330,14 +335,15 @@ class SQLAlchemyStateRepository:
             if _REPLAY_PRELOAD["on"]:
                 # 回放：整市场按 code 分组一次，再取请求代码的组，与带 code IN 的分组结果逐组相同
                 day_conditions = conditions[1:]
-                per_code = _day_cached(
-                    request.trade_date.isoformat(),
-                    ("inspect", table.name),
-                    lambda: list(self._connection.execute(
+                if table.name in _INSPECT_FROM_PRELOAD:
+                    build = lambda: _inspect_groups_from_preload(  # noqa: E731
+                        self._connection, table.name, _freshness_bound_value(freshness, request.trade_date))
+                else:
+                    build = lambda: list(self._connection.execute(  # noqa: E731
                         select(table.c.code, func.count(), func.max(freshness))
                         .where(*day_conditions).group_by(table.c.code)
-                    )),
-                )
+                    ))
+                per_code = _day_cached(request.trade_date.isoformat(), ("inspect", table.name), build)
                 wanted = set(request.requested_codes)
                 groups = [g for g in per_code if g[0] in wanted]
             else:
@@ -945,6 +951,36 @@ def _preloaded(session: Session, key: str):
         by_code[row[0]].append(tuple(row))
     _REPLAY_PRELOAD[key] = dict(by_code)
     return _REPLAY_PRELOAD[key]
+
+
+# 期末/公告日类表的 inspect：回放每天要对 55 万行的质押表等做一次 freshness ≤ 当日 的 GROUP BY code（2026-11-29 实测
+# 单进程每天约 9 秒）。整表 (code, freshness) 读一次后在内存里按上界聚合，结果与 SQL 的 count(*) / max / 组键逐组相同。
+_INSPECT_FROM_PRELOAD: dict[str, str] = {
+    "pledge_stats": "end_date",
+    "stock_fina_indicator": "ann_date",
+    "holder_numbers": "end_date",
+}
+
+
+def _inspect_groups_from_preload(connection: Connection, table_name: str, bound: str) -> list[tuple]:
+    key = ("inspect_rows", table_name)
+    rows = _REPLAY_PRELOAD.get(key)
+    if rows is None:
+        model = {"pledge_stats": PledgeStat, "stock_fina_indicator": FinaIndicator, "holder_numbers": HolderNumber}[table_name]
+        col = model.__table__.c[_INSPECT_FROM_PRELOAD[table_name]]
+        by_code: dict[str, list[str]] = defaultdict(list)
+        for code, value in connection.execute(select(model.__table__.c.code, col).where(col.is_not(None))):
+            by_code[code].append(value)
+        rows = {code: sorted(values) for code, values in by_code.items()}
+        _REPLAY_PRELOAD[key] = rows
+    import bisect
+
+    out: list[tuple] = []
+    for code, values in rows.items():
+        n = bisect.bisect_right(values, bound)
+        if n:
+            out.append((code, n, values[n - 1]))
+    return out
 
 
 def _day_cached(trade_date: str, key: tuple, build: Callable[[], Any]) -> Any:

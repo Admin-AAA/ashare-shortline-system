@@ -190,13 +190,23 @@ def _load_pct_map(
     列值为 T 收盘写入的历史值，只读、无前视。positive_only 用于剔除无意义的 0（如 ivol20
     全窗残差恒零的停牌/一字板路径）；ivol_dn20 的 0 是合法值（全窗残差均为正），不剔除。
     """
-    from sqlalchemy import text as _text
-
     if column not in _PCT_RANK_COLUMNS:
         raise ValueError(f"unsupported risk percentile column: {column}")
     dates = sorted({str(d) for d in trade_dates})
     if not dates:
         return {}
+    from app.services.auxiliary.state_adapters import _REPLAY_PRELOAD, _day_cached
+
+    if _REPLAY_PRELOAD["on"] and len(dates) == 1:
+        # 回放：aggregate 每个单策略臂都按当日重读一遍全市场分位，按信号日只读一次（调用方只读不改）
+        return _day_cached(dates[0], ("pct_map", column, positive_only),
+                           lambda: _query_pct_map(session, dates, column, positive_only=positive_only))
+    return _query_pct_map(session, dates, column, positive_only=positive_only)
+
+
+def _query_pct_map(session, dates: list[str], column: str, *, positive_only: bool) -> dict[tuple[str, str], float]:
+    from sqlalchemy import text as _text
+
     zero_filter = f"AND {column} > 0 " if positive_only else ""
     stmt = _text(
         f"SELECT trade_date, code, {column} AS v FROM daily_kbars "
