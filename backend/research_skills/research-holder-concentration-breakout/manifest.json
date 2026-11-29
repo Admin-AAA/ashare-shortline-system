@@ -1,0 +1,16 @@
+{
+  "id": "research-holder-concentration-breakout",
+  "name": "股东人数下降突破",
+  "version": "0.1.0",
+  "mode": "declarative",
+  "status": "disabled",
+  "requirements": [
+    "stock_feature_context"
+  ],
+  "capabilities": [
+    "signal_evaluation"
+  ],
+  "enabled": false,
+  "source_type": "local",
+  "description": "股东人数下降突破（研究原型 [新策略]，仅 ASHARE_RESEARCH_EXTRA_SKILLS 回放）"
+}

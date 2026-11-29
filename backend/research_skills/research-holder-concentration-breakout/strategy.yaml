@@ -1,0 +1,54 @@
+id: research-holder-concentration-breakout
+name: 股东人数下降突破
+enabled: false
+weight: 1.0
+default_entry_mode: next_open
+meta:
+  author: short-researcher
+  version: 0.1.0
+  holding_days: [1, 3, 5]
+  strategy_independence: 0.8
+contract:
+  type: strategy
+  executable: true
+  schema_version: 1
+require_setup: true
+universe:
+  include:
+    - "amount_yi >= 2"
+    - "twenty_cm_risk_gate != 'block'"
+  exclude:
+    - "is_st == true"
+    - "announcement_negative_count > 0"
+    - "news_risk_count > 0"
+prefilter:
+  market:
+    include:
+      - when: "breakout20 == true"
+        reason: "r0"
+      - when: "pct >= 3"
+        reason: "r1"
+      - when: "vol5_20 >= 1.2"
+        reason: "r2"
+phases:
+  - name: 冰点
+    when: "market_sentiment_phase == '冰点'"
+    score_cap: 55
+    hard_veto: true
+setups:
+  - name: 股东人数下降突破
+    when: "breakout20 == true and pct >= 3 and holder_num_change_pct <= -8 and holder_num_change_pct > -60 and chg20 <= 30"
+    score_delta: 12
+    entry_rule: "次日开盘介入，跌回突破位止损"
+scoring:
+  base: 50
+  rules:
+    - when: "holder_num_change_pct <= -15"
+      delta: 4
+      reason: 筹码明显集中
+    - when: "vol5_20 >= 1.8"
+      delta: 3
+      reason: 放量
+    - when: "main_net_inflow_yi > 0"
+      delta: 3
+      reason: 主力净流入

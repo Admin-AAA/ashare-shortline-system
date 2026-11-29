@@ -1,0 +1,58 @@
+id: research-low-volume-yang-reversal
+name: 低位倍量阳线
+enabled: false
+weight: 1.0
+default_entry_mode: next_open
+meta:
+  author: short-researcher
+  version: 0.1.0
+  holding_days: [1, 3, 5]
+  strategy_independence: 0.8
+contract:
+  type: strategy
+  executable: true
+  schema_version: 1
+require_setup: true
+universe:
+  include:
+    - "amount_yi >= 2"
+    - "twenty_cm_risk_gate != 'block'"
+  exclude:
+    - "is_st == true"
+    - "announcement_negative_count > 0"
+    - "news_risk_count > 0"
+prefilter:
+  market:
+    include:
+      - when: "pos120 <= 25"
+        reason: "r0"
+      - when: "pct >= 4"
+        reason: "r1"
+      - when: "pct < 9.5"
+        reason: "r2"
+      - when: "vol5_20 >= 1.5"
+        reason: "r3"
+      - when: "chg20 > -12"
+        reason: "r4"
+phases:
+  - name: 冰点
+    when: "market_sentiment_phase == '冰点'"
+    score_cap: 55
+    hard_veto: true
+setups:
+  - name: 低位倍量阳线
+    when: "pos120 <= 25 and pct >= 4 and pct < 9.5 and vol5_20 >= 1.5 and chg20 > -12"
+    score_delta: 12
+    entry_rule: "次日开盘介入，跌破阳线开盘价止损"
+scoring:
+  base: 50
+  rules:
+    - when: "vol5_20 >= 2"
+      delta: 4
+      reason: 倍量
+    - when: "breakout20 == true"
+      delta: 3
+      reason: 突破二十日高点
+    - when: "main_net_inflow_yi > 0"
+      delta: 3
+      reason: 主力净流入

@@ -1,0 +1,56 @@
+id: research-high-profit-consolidation
+name: 高获利盘缩量整理
+enabled: false
+weight: 1.0
+default_entry_mode: next_open
+meta:
+  author: short-researcher
+  version: 0.1.0
+  holding_days: [1, 3, 5]
+  strategy_independence: 0.8
+contract:
+  type: strategy
+  executable: true
+  schema_version: 1
+require_setup: true
+universe:
+  include:
+    - "amount_yi >= 2"
+    - "twenty_cm_risk_gate != 'block'"
+  exclude:
+    - "is_st == true"
+    - "announcement_negative_count > 0"
+    - "news_risk_count > 0"
+prefilter:
+  market:
+    include:
+      - when: "pos120 >= 85"
+        reason: "r0"
+      - when: "vol5_20 <= 0.9"
+        reason: "r1"
+      - when: "pct >= -1"
+        reason: "r2"
+      - when: "pct <= 2"
+        reason: "r3"
+phases:
+  - name: 冰点
+    when: "market_sentiment_phase == '冰点'"
+    score_cap: 55
+    hard_veto: true
+setups:
+  - name: 高获利盘缩量整理
+    when: "profit_ratio >= 90 and pos120 >= 85 and vol5_20 <= 0.9 and pct >= -1 and pct <= 2 and max_dd20 >= -8"
+    score_delta: 12
+    entry_rule: "次日开盘介入，跌破二十日线止损"
+scoring:
+  base: 50
+  rules:
+    - when: "chip_concentration <= 15"
+      delta: 4
+      reason: 筹码集中
+    - when: "ma5 > ma10"
+      delta: 3
+      reason: 短期多头
+    - when: "upper_shadow_count20 <= 3"
+      delta: 3
+      reason: 抛压轻
