@@ -42,7 +42,7 @@ from app.governance.scope_guard import (  # noqa: E402
 from app.services.registry.data_source import DATA_SOURCE_LOCAL_POOL  # noqa: E402
 
 POLL_SECONDS = 40
-MAX_WAIT_LOOPS = 20  # 20 * 40s = 13.3 min per day
+MAX_WAIT_LOOPS = 60  # 60 * 40s = 40 min per day；高负载（回放/补数同跑）下单条 run 实测可到 20+ 分钟
 _RECONSTRUCTION_REASON = "trusted_historical_replay_entrypoint"
 _GIT_REVISION_RE = re.compile(r"^[0-9a-fA-F]{7,64}$")
 
@@ -303,6 +303,15 @@ def _wait_run(db, run_id: str) -> str:
         ).scalar()
         if status in ("completed", "failed", "interrupted"):
             return str(status)
+    # 等待上限到期后不直接判 timeout：高负载下 worker 里这条 run 往往在脚本放弃之后才落终态，
+    # 先复核一次真实结果。仍非终态才返回 "timeout"（调用方据此标记批次失败）。
+    db.rollback()
+    status = db.execute(
+        text("SELECT status FROM recommendation_runs WHERE run_id = :rid"),
+        {"rid": run_id},
+    ).scalar()
+    if status in ("completed", "failed", "interrupted"):
+        return str(status)
     return "timeout"
 
 

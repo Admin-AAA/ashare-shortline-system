@@ -58,6 +58,61 @@ def test_sync_script_restarts_only_on_drift_and_idle(monkeypatch):
     assert any("kickstart" in c for c in calls) and any(str(mod.BACKEND_RESTART) in c for c in calls)
 
 
+def _load_replay_script():
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location(
+        "replay_all_days", Path(__file__).resolve().parents[1] / "scripts" / "replay_all_days.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_wait_run_budget_is_40_minutes():
+    mod = _load_replay_script()
+    assert mod.MAX_WAIT_LOOPS * mod.POLL_SECONDS == 40 * 60  # 高负载下单条 run 可到 20+ 分钟，等待上限 40 分钟
+
+
+def _fake_db(statuses):
+    class _Result:
+        def __init__(self, v):
+            self._v = v
+
+        def scalar(self):
+            return self._v
+
+    class _DB:
+        def __init__(self):
+            self._it = iter(statuses)
+            self.calls = 0
+
+        def rollback(self):
+            pass
+
+        def execute(self, *_a, **_k):
+            self.calls += 1
+            return _Result(next(self._it))
+
+    return _DB()
+
+
+def test_wait_run_rechecks_final_status_after_timeout(monkeypatch):
+    """等待上限到期时先复核一次真实终态：worker 里 run 往往在脚本放弃后才 completed，不能直接判 timeout。"""
+    mod = _load_replay_script()
+    monkeypatch.setattr(mod, "MAX_WAIT_LOOPS", 2)
+    monkeypatch.setattr(mod.time, "sleep", lambda *_a, **_k: None)
+    # 两次轮询都是 running，第三次（循环后的复核）已 completed
+    assert mod._wait_run(_fake_db(["running", "running", "completed"]), "run_x") == "completed"
+    # 复核仍 running → timeout
+    assert mod._wait_run(_fake_db(["running", "running", "running"]), "run_x") == "timeout"
+    # 循环内就 completed → 直接返回
+    assert mod._wait_run(_fake_db(["running", "completed"]), "run_x") == "completed"
+    # 循环内 failed / interrupted 也直接返回
+    assert mod._wait_run(_fake_db(["failed"]), "run_x") == "failed"
+    assert mod._wait_run(_fake_db(["interrupted"]), "run_x") == "interrupted"
+
+
 def _load_sync_script():
     import importlib.util
     from pathlib import Path
