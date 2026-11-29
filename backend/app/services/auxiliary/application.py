@@ -416,11 +416,13 @@ def load_auxiliary_feature_views(
 ) -> Mapping[str, Any]:
     """Current-state/active-pointer read used by feature and prefilter consumers."""
     # 机构调研策略已删除（L-170），调研保持 S4 audit-only，不再注入 feature views。
+    # as_of_date 取信号日：股东人数、质押这类按期末披露的视图要按信号日截断，回放才看不到之后才披露的期末数据。
     return run_auxiliary_application(
         db,
         instruments=tuple(codes),
         trade_date=trade_date,
         refresh=False,
+        as_of_date=trade_date,
     ).feature_views
 
 

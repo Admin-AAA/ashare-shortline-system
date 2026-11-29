@@ -75,3 +75,23 @@ def test_inspect_from_preload_matches_sql(db, monkeypatch):
 
     assert coverage(True) == coverage(False)
     assert coverage(True)[0]["covered_instruments"] == ("600001", "600002")
+
+
+def test_feature_views_cut_holder_and_pledge_at_signal_day(db, monkeypatch):
+    """回放：股东人数与质押必须按信号日截断，不能拿到信号日之后才披露的期末数据。"""
+    from app.models.market import HolderNumber, PledgeStat
+
+    db.add_all([
+        HolderNumber(code="600001", end_date="2026-03-31", ann_date="2026-04-20", holder_num=1000),
+        HolderNumber(code="600001", end_date="2026-06-30", ann_date="2026-07-25", holder_num=800),
+        PledgeStat(code="600001", end_date="2026-06-05", pledge_count=1, unrest_pledge=1.0, rest_pledge=2.0, pledge_ratio=10.0),
+        PledgeStat(code="600001", end_date="2026-06-19", pledge_count=1, unrest_pledge=1.0, rest_pledge=2.0, pledge_ratio=50.0),
+    ])
+    db.flush()
+    for on in (False, True):
+        monkeypatch.setitem(sa._REPLAY_PRELOAD, "on", on)
+        for k in ("day_memo", "pledge", "holder"):
+            monkeypatch.delitem(sa._REPLAY_PRELOAD, k, raising=False)
+        views = load_auxiliary_feature_views(db, ["600001"], trade_date=DAY)
+        assert views["pledges"]["600001"]["pledge_ratio"] == 10.0
+        assert views["holder_numbers"]["600001"]["holder_num"] == 1000
