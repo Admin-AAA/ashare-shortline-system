@@ -462,17 +462,14 @@ def check_a_item(db) -> None:
                 non_trade.append(td)
                 continue
             stage_rows = db.execute(text("""
-                SELECT a.payload_json
+                SELECT a.payload_z
                 FROM recommendation_runs r
                 LEFT JOIN recommendation_run_filter_audits a ON a.run_id = r.run_id
                 WHERE r.trade_date = :td AND r.run_mode='formal' AND r.status='completed'
             """).bindparams(td=td)).fetchall()
             filter_audits: list[dict] = []
             for sr in stage_rows:
-                try:
-                    fa = json.loads(sr[0]) if sr[0] else {}
-                except (TypeError, ValueError):
-                    fa = {}
+                fa = _decode_filter_audit(sr[0])
                 filter_audits.append(fa)
             classification = classify_zero_output_health(filter_audits)
             if classification == "reasonable_abstain":
@@ -1218,6 +1215,18 @@ def _parse_max_candidate_score(fa_str: str | None) -> float | None:
     return _parse_score_line_gate_stats(fa_str).get("max_candidate_score")
 
 
+def _decode_filter_audit(blob) -> dict:
+    """过滤审计列 payload_z 是 zlib 压缩的 JSON 字节串（修订 0030 起）；还原成 dict，空/坏值返回 {}。"""
+    if not blob:
+        return {}
+    try:
+        import zlib
+
+        return json.loads(zlib.decompress(blob).decode("utf-8"))
+    except (TypeError, ValueError, zlib.error):
+        return {}
+
+
 def _build_gate_detail(base_line, fa_raw, rs_raw, snap_raw, trade_date) -> dict | None:
     """从一行 experiment run 的字段构建门线拦截明细。
 
@@ -1287,8 +1296,8 @@ def fetch_gate_blocked_details(db, sids: list[str]) -> dict[str, dict | None]:
        result_summary/market_snapshot/trade_date）
     实测 0.63s → 0.03s（22x），输出与单条版本逐字段一致。
 
-    过滤审计自修订 0030 起存在 recommendation_run_filter_audits.payload_json，
-    按 run_id 左连接读取；无审计行的 run 仍返回 None。
+    过滤审计存在 recommendation_run_filter_audits.payload_z（zlib 压缩的 JSON 字节串），
+    按 run_id 左连接读取、解压还原；无审计行的 run 仍返回 None。
     """
     if not sids:
         return {}
@@ -1333,7 +1342,7 @@ def fetch_gate_blocked_details(db, sids: list[str]) -> dict[str, dict | None]:
     for sid, run_id in sid_to_run.items():
         try:
             row = db.execute(text("""
-                SELECT r.score_line, a.payload_json, r.result_summary_json,
+                SELECT r.score_line, a.payload_z, r.result_summary_json,
                        r.market_snapshot_json, r.trade_date
                 FROM recommendation_runs r
                 LEFT JOIN recommendation_run_filter_audits a ON a.run_id = r.run_id
@@ -1344,7 +1353,7 @@ def fetch_gate_blocked_details(db, sids: list[str]) -> dict[str, dict | None]:
         if not row:
             continue
         out[sid] = _build_gate_detail(
-            base_line=row[0], fa_raw=row[1], rs_raw=row[2],
+            base_line=row[0], fa_raw=json.dumps(_decode_filter_audit(row[1])), rs_raw=row[2],
             snap_raw=row[3], trade_date=str(row[4]) if row[4] else None,
         )
     return out
@@ -1360,7 +1369,7 @@ def _fetch_gate_blocked_detail(db, sid: str) -> dict | None:
     try:
         params = {"pat": '%"' + sid + '"%'}
         row = db.execute(text("""
-            SELECT r.score_line, a.payload_json, r.result_summary_json,
+            SELECT r.score_line, a.payload_z, r.result_summary_json,
                    r.market_snapshot_json, r.trade_date
             FROM recommendation_runs r
             LEFT JOIN recommendation_run_filter_audits a ON a.run_id = r.run_id
@@ -1375,7 +1384,7 @@ def _fetch_gate_blocked_detail(db, sid: str) -> dict | None:
         return None
     # 兼容旧假 DB 返回 2 列 (score_line, fa) 与新 3+ 列
     base_line = float(row[0]) if row[0] is not None else None
-    fa_raw = row[1] if len(row) > 1 else None
+    fa_raw = json.dumps(_decode_filter_audit(row[1])) if len(row) > 1 else None
     rs_raw = row[2] if len(row) > 2 else None
     snap_raw = row[3] if len(row) > 3 else None
     trade_date = str(row[4]) if len(row) > 4 and row[4] is not None else None
