@@ -1,4 +1,4 @@
-"""promax 额度专留实时行情（2026-10-26 21:00）+ teajoin stk_mins 主源 + 盘中让位默认关闭。"""
+"""promax 额度专留实时行情（2026-10-26 21:00）+ teajoin 历史分钟权限于 2026-11-28 收回 + 盘中让位默认关闭。"""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -98,7 +98,7 @@ def test_live_intraday_lead_timeout_is_tightened_but_research_is_not():
     assert spec.timeout_for("cyq_perf") == 90.0
 
 
-def test_real_router_teajoin_leads_stk_mins_and_no_intraday_yield(monkeypatch):
+def test_real_router_teajoin_not_on_stk_mins_and_no_intraday_yield(monkeypatch):
     from app.services import tushare_client as tc
 
     monkeypatch.setenv("ASHARE_TUSHARE_TEAJOIN_TOKEN", "x" * 8)
@@ -107,10 +107,10 @@ def test_real_router_teajoin_leads_stk_mins_and_no_intraday_yield(monkeypatch):
     get_settings.cache_clear()
     router, _ = tc._build_provider_router()
     spec = router._leaders["teajoin"]
-    assert "stk_mins" in spec.apis
+    assert "stk_mins" not in spec.apis  # 2026-11-28 套餐无分钟权限，移出主源
     assert spec.intraday_sensitive == frozenset()  # 盘中让位默认关闭
-    assert router._apply_promax_reserve("stk_mins", router._ordered_providers("stk_mins"))[0].name == "teajoin"
-    assert "promax" not in [p.name for p in router._apply_promax_reserve("stk_mins", router._ordered_providers("stk_mins"))]
+    assert "teajoin" not in [p.name for p in router._ordered_providers("stk_mins")]
+    assert router._apply_promax_reserve("stk_mins", router._ordered_providers("stk_mins"))[0].name == "promax"
     assert router._ordered_providers("rt_k")[0].name == "promax"
     # 回到旧让位
     monkeypatch.setenv("ASHARE_TUSHARE_TEAJOIN_INTRADAY_YIELD", "true")
