@@ -1,0 +1,16 @@
+{
+  "id": "research-bear-gate-quality-oversold",
+  "name": "空头行情优质股超卖企稳",
+  "version": "0.1.0",
+  "mode": "declarative",
+  "status": "disabled",
+  "requirements": [
+    "stock_feature_context"
+  ],
+  "capabilities": [
+    "signal_evaluation"
+  ],
+  "enabled": false,
+  "source_type": "local",
+  "description": "空头行情优质股超卖企稳（研究原型 [新策略]，仅 ASHARE_RESEARCH_EXTRA_SKILLS 回放）"
+}
