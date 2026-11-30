@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { api } from "../api/client";
 import type { ExecutionConfirmationItem, ExecutionConfirmationResponse, RealtimePnlItem } from "../types";
@@ -29,6 +29,19 @@ export function PositionsPage() {
     onSuccess: (r) => setConf(r),
   });
   const confMap = useMemo(() => Object.fromEntries((conf?.items ?? []).map((i) => [i.recommendation_id, i])) as Record<string, ExecutionConfirmationItem>, [conf]);
+
+  // 打开页面自动跑一次盘中确认：否则「待卖」一直显示 —，需要手动点才算出该不该离场，有漏卖风险。
+  // 接口不调 LLM、批量只发一次实时行情请求；用 ref 防同一持仓重复触发，持仓变化或换页才重算。
+  const autoConfirmedFor = useRef<string>("");
+  useEffect(() => {
+    if (pnl.isLoading || confirm.isPending) return;
+    const ids = (pnl.data?.items ?? []).map((i) => i.recommendation_id);
+    if (!ids.length) return;
+    const key = ids.slice().sort().join(",");
+    if (autoConfirmedFor.current === key) return;
+    autoConfirmedFor.current = key;
+    confirm.mutate(ids);
+  }, [pnl.isLoading, pnl.data, confirm.isPending]);
 
   if (pnl.isLoading) return <PageSkeleton title="持仓 / 待卖" />;
   if (pnl.error) return <ErrorPage title="实时持仓加载失败" message={(pnl.error as Error).message} onRetry={() => pnl.refetch()} />;
@@ -64,7 +77,7 @@ export function PositionsPage() {
   return (
     <div className="page">
       <div className="ph">
-        <div><h1>持仓 / 待卖</h1><p>实时盈亏每分钟刷新；盘中确认实时校验买点与持仓条件，不调用 LLM。{pnl.data?.computed_at && ` 行情时间 ${formatBj(pnl.data.computed_at, "time-sec")}`}</p></div>
+        <div><h1>持仓 / 待卖</h1><p>实时盈亏每分钟刷新；打开页面自动跑一次盘中确认（校验买点与持仓条件，不调用 LLM），也可手动重跑。{pnl.data?.computed_at && ` 行情时间 ${formatBj(pnl.data.computed_at, "time-sec")}`}</p></div>
         <button className="btn btn--primary" disabled={confirm.isPending || items.length === 0} onClick={() => confirm.mutate(items.map((i) => i.recommendation_id))}>
           {confirm.isPending ? "确认中…" : `盘中确认（${items.length}）`}
         </button>
@@ -74,7 +87,7 @@ export function PositionsPage() {
       <div className="grid g4">
         <div className="card stat"><div className="l">持仓</div><div className="v">{holding.length}</div><div className="d">已入场未离场</div></div>
         <div className="card stat"><div className="l">持仓平均浮盈</div><div className={`v ${pctCls(avg)}`}>{fmtPct(avg)}</div><div className="d">未扣成本</div></div>
-        <div className="card stat"><div className="l">待卖</div><div className="v">{conf ? toSell.length : "—"}</div><div className="d">{conf ? "盘中确认建议减仓/离场" : "点「盘中确认」后计算"}</div></div>
+        <div className="card stat"><div className="l">待卖</div><div className="v">{conf ? toSell.length : confirm.isPending ? "…" : "—"}</div><div className="d">{conf ? "盘中确认建议减仓/离场" : confirm.isPending ? "确认中…" : "等待确认"}</div></div>
         <div className="card stat"><div className="l">待买入</div><div className="v">{pending.length}</div><div className="d">等待开盘或买点触发</div></div>
       </div>
       <section className="card">
