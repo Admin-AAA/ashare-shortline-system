@@ -1,7 +1,8 @@
 /**
  * 策略排序（综合分 / 收益 / 胜率 / 回撤 / 近期，升降序）—— 只在同一周期（短 / 中 / 长）内比较。
  * 综合分由后端算（backend/app/services/strategy_rank.py），这里只负责排序切换：
- *  - 沉底策略（rank_flags 非空或 rank_score 为空：样本不足 / 缺指标 / 数据过期）任何排序下都在最后，保持接口返回的原始顺序；
+ *  - 沉底策略（rank_score 为空，即缺指标）任何排序下都在最后，保持接口返回的原始顺序；
+ *    样本不足、数据过期只打标签，照常参与排序；
  *  - 数值排序按“值大的在前”为降序；回撤是负数，所以降序 = 回撤最小的在前；
  *  - 排序键缺值的放在可排序策略的最后；并列保持接口返回的顺序（稳定）。
  */
@@ -31,7 +32,7 @@ export interface SortMetrics { return?: number | null; winrate?: number | null; 
 
 export function isSunk(r: RankFields | undefined | null): boolean {
   if (!r) return true;
-  return (r.rank_flags?.length ?? 0) > 0 || r.rank_score == null;
+  return r.rank_score == null;
 }
 
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);

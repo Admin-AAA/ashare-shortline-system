@@ -10,10 +10,7 @@ TODAY = dt.date(2026, 10, 25)
 
 
 def _strat(sid, n=100, avg=2.0, tot=10.0, mdd=-10.0, phases=None, window=None, n3=None):
-    # 窗口必须相对「真实今天」生成：rank_horizon_strategies 用 dt.date.today() 判 stale，
-    # 曾把窗口写死成 ~2026-10-16，21 天后两个策略全被标 stale_data 沉底、保持原序，
-    # 让「hi 应排在 lo 前」的断言随时间自动失败（2026-11-14 实测）。
-    # 需要验证过期行为的用例仍然显式传 window=，不受影响。
+    # 默认窗口相对真实今天生成，避免随日期推进被判 stale；需要验证过期行为的用例显式传 window=。
     if window is None:
         end = dt.date.today() - dt.timedelta(days=3)
         window = f"{(end - dt.timedelta(days=380)).isoformat()}~{end.isoformat()}"
@@ -98,7 +95,7 @@ def test_n3_fallback_to_r12_and_phase_ratio_excludes_n3():
     assert s["rank_components"]["pos_ratio"] == 0.5
 
 
-def test_sinks_with_flags_and_stable_order():
+def test_missing_metrics_sink_and_labels_do_not():
     items = [
         _strat("small", n=29, avg=9.0),
         _strat("ok1", n=100, avg=4.0, tot=20, mdd=-8),
@@ -109,18 +106,23 @@ def test_sinks_with_flags_and_stable_order():
     ]
     out = sr.rank_horizon_strategies(items, TODAY)
     ids = [s["id"] for s in out]
-    assert ids[:2] == ["ok1", "ok2"]
-    assert ids[2:] == ["small", "nodata", "stale", "nophase"]
     by = {s["id"]: s for s in out}
-    assert by["small"]["rank_flags"] == ["insufficient_sample"] and by["small"]["rank_score"] is None
+    # 只有缺指标的沉底，保持传入顺序
+    assert ids[-2:] == ["nodata", "nophase"]
     assert by["nodata"]["rank_flags"] == ["missing_metrics"]
-    assert by["stale"]["rank_flags"] == ["stale_data"]
     assert by["nophase"]["rank_flags"] == ["missing_metrics"]
-    assert by["small"]["rank"] is None and by["ok1"]["rank"] == 1
+    assert by["nodata"]["rank_score"] is None and by["nodata"]["rank"] is None
+    assert by["nophase"]["rank_score"] is None and by["nophase"]["rank"] is None
+    # 样本不足 / 数据过期只打标签，照常打分排序
+    assert by["small"]["rank_flags"] == ["insufficient_sample"] and by["small"]["rank_score"] is not None
     assert by["small"]["rank_flag_labels"] == ["样本不足（n<30）"]
-    # 沉底策略不参与中位数：只剩 2 个可排序 → 每个指标分关于 50 对称，两者综合分之和为 100
+    assert by["stale"]["rank_flags"] == ["stale_data"] and by["stale"]["rank_score"] is not None
+    assert by["stale"]["rank_flag_labels"] == ["数据过期"]
+    ranked = [s for s in out if s["rank_score"] is not None]
+    assert [s["rank"] for s in ranked] == [1, 2, 3, 4]
+    assert all(ranked[i]["rank_score"] >= ranked[i + 1]["rank_score"] for i in range(3))
+    # 同样均值下样本多的排前，收缩生效
     assert by["ok1"]["rank_score"] > by["ok2"]["rank_score"]
-    assert by["ok1"]["rank_score"] + by["ok2"]["rank_score"] == pytest.approx(100.0, abs=0.2)
 
 
 def test_ties_keep_input_order():
@@ -155,7 +157,8 @@ def test_mdd_floor_avoids_blowup():
 
 def test_window_end_parser():
     assert sr.window_end("2025-10-01~2026-10-13") == dt.date(2026, 10, 13)
-    assert sr.window_end("2018-01~2026-10-16") == dt.date(2026, 10, 16)
+    assert sr.window_end("2018-01~2026-10-16 分阶段（P19~R12/N3）") == dt.date(2026, 10, 16)
+    assert sr.window_end("2022-04~2026-10 分阶段（闸门后的逐笔从 2022-04 起，无 P19~P21）") == dt.date(2026, 10, 31)
     assert sr.window_end("分阶段") is None and sr.window_end(None) is None
 
 
@@ -195,7 +198,7 @@ def test_short_shrinkage_and_missing_recent():
     assert out["few"]["rank_components"]["recent_used"] is False
 
 
-def test_short_sink_flags():
+def test_short_missing_metrics_sink_and_labels_do_not():
     rows = [
         _row("small", 20, 90, 9.0, 5.0, -3, 20, 90, 9.0, 5.0, -3),
         _row("a", 100, 60, 1.0, 1.5, -10, 40, 60, 1.0, 1.5, -10),
@@ -204,13 +207,20 @@ def test_short_sink_flags():
         _row("b", 100, 62, 2.0, 1.7, -12, 40, 62, 2.0, 1.7, -12),
     ]
     out = sr.rank_short_strategies(rows, "2026-10-13", TODAY)
-    assert [s["strategy_id"] for s in out] == ["b", "a", "small", "pending", "raw"]
+    ids = [s["strategy_id"] for s in out]
     by = {s["strategy_id"]: s for s in out}
-    assert by["small"]["rank_flags"] == ["insufficient_sample"]
-    assert by["pending"]["rank_flags"] == ["missing_metrics"] and by["raw"]["rank_flags"] == ["missing_metrics"]
-    assert by["small"]["rank_score"] is None and by["b"]["rank"] == 1
+    # 只有缺指标的沉底，保持传入顺序
+    assert ids[-2:] == ["pending", "raw"]
+    assert by["pending"]["rank_flags"] == ["missing_metrics"] and by["pending"]["rank_score"] is None
+    assert by["raw"]["rank_flags"] == ["missing_metrics"] and by["raw"]["rank_score"] is None
+    # 样本不足照常打分排序，只留标签
+    assert by["small"]["rank_flags"] == ["insufficient_sample"] and by["small"]["rank_score"] is not None
+    assert by["small"]["rank"] == 1 and by["b"]["rank"] < by["a"]["rank"]
+    # 数据过期同样不沉底
     stale = sr.rank_short_strategies(rows[1:2] + rows[4:], "2026-09-01", TODAY)
-    assert [s["strategy_id"] for s in stale] == ["a", "b"] and all(s["rank_flags"] == ["stale_data"] for s in stale)
+    assert [s["strategy_id"] for s in stale] == ["b", "a"]
+    assert all(s["rank_flags"] == ["stale_data"] for s in stale)
+    assert all(s["rank_score"] is not None and s["rank"] is not None for s in stale)
 
 
 def test_midterm_route_returns_ranked(monkeypatch):

@@ -31,7 +31,7 @@ export function RankBadge({ r }: { r: RankFields | undefined | null }) {
   return (
     <span className="rk-badge" data-testid="rank-badge">
       {r.rank_score != null && <span className="rk-score" title="综合分（各指标按实际数值缩放后加权，0~100，周期内中位数≈50）">综合分 {formatRankScore(r.rank_score)}{r.rank ? ` · #${r.rank}` : ""}</span>}
-      {labels.map((l) => <span key={l} className="rk-flag">{l}（沉底）</span>)}
+      {labels.map((l) => <span key={l} className="rk-flag">{l}{r.rank_score == null ? "（沉底）" : ""}</span>)}
     </span>
   );
 }

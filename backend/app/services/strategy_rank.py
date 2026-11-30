@@ -27,13 +27,16 @@ long-lowturn-lowvol / long-dividend-lowvol 按每笔 1/30 名义计，实际权�
   + 15% 收缩后胜率（floor 5 个百分点）
   收缩（w = n/(n+K)，K=30）：avg×w；PF → 1+(PF−1)×w；胜率 → 50+(胜率−50)×w
 
-沉底（不进综合分、rank_score=None、排在可排序策略之后、彼此保持传入的原始顺序）：
-  insufficient_sample  R12（短线为 12 个月窗口）笔数 n < 30
-  missing_metrics      缺 recent_12m / last_12m 或其 n、avg、mdd、tot（中长线）、阶段（中长线）
-  stale_data           指标窗口结束日距今 > STALE_DAYS（默认 21 天）
+沉底（rank_score=None、排在可排序策略之后、彼此保持传入的原始顺序）：
+  missing_metrics      缺 recent_12m / last_12m 或其 n、avg、mdd、tot（中长线）、阶段（中长线），无指标可算
+
+只打标签、照常参与综合分与排序：
+  insufficient_sample  R12（短线为 12 个月窗口）笔数 n < 30，指标已按 n/(n+K) 向中性收缩
+  stale_data           指标窗口结束日距今 > STALE_DAYS（默认 21 天），用的是手里最新一版指标
 """
 from __future__ import annotations
 
+import calendar
 import datetime as _dt
 import re
 from typing import Any, Iterable
@@ -61,7 +64,7 @@ FLAG_LABELS = {
     "stale_data": "数据过期",
 }
 
-_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_DATE_RE = re.compile(r"\d{4}-\d{2}(?:-\d{2})?")
 
 
 def _num(v: Any) -> float | None:
@@ -100,16 +103,22 @@ def robust_scores(values: list[float], floor: float) -> list[float]:
 
 
 def window_end(window: Any) -> _dt.date | None:
-    """从 '2025-10-01~2026-10-13' 取结束日；取不到返回 None。"""
+    """取窗口里最晚的日期。支持 '2025-10-01~2026-10-13'、'2018-01~2026-10-16 分阶段（P19~R12/N3）'
+    这类带多个 ~ 与说明文字的写法；只有月份的 '2026-10' 取当月最后一天。取不到返回 None。"""
     if not isinstance(window, str):
         return None
-    found = _DATE_RE.findall(window.split("~")[-1])
-    if not found:
-        return None
-    try:
-        return _dt.date.fromisoformat(found[-1])
-    except ValueError:
-        return None
+    dates: list[_dt.date] = []
+    for m in _DATE_RE.finditer(window):
+        s = m.group(0)
+        try:
+            if len(s) == 7:
+                y, mo = int(s[:4]), int(s[5:7])
+                dates.append(_dt.date(y, mo, calendar.monthrange(y, mo)[1]))
+            else:
+                dates.append(_dt.date.fromisoformat(s))
+        except ValueError:
+            continue
+    return max(dates) if dates else None
 
 
 def _is_stale(end: _dt.date | None, today: _dt.date) -> bool:
@@ -180,7 +189,7 @@ def rank_horizon_strategies(items: Iterable[dict[str, Any]], today: _dt.date | N
             c["note"] = f"仓位口径折算 ×{scale:g}（按每笔 1/{NOTIONAL_SLOTS[sid]} 名义 → 1/{BASE_SLOTS}）"
         comps.append(c)
         flags_of.append(flags)
-    eligible = [i for i, f in enumerate(flags_of) if not f]
+    eligible = [i for i, f in enumerate(flags_of) if "missing_metrics" not in f]
     scores: dict[int, float] = {}
     src = {"avg": "avg_shrunk", "calmar": "calmar", "pf": "pf_shrunk", "n3": "n3_avg", "pos": "pos_ratio"}
     sc = {key: robust_scores([comps[i][src[key]] for i in eligible], HORIZON_FLOORS[key]) for key in HORIZON_WEIGHTS}
@@ -234,7 +243,7 @@ def rank_short_strategies(rows: Iterable[dict[str, Any]], window_end_date: Any =
                       "n": a["n"], "avg": a["avg_raw"], "win": a["win_raw"], "mdd": a["mdd"],
                       "recent_avg": b["avg_raw"]})
         flags_of.append(flags)
-    eligible = [i for i, f in enumerate(flags_of) if not f]
+    eligible = [i for i, f in enumerate(flags_of) if "missing_metrics" not in f]
 
     def _window_scores(which: str, idxs: list[int]) -> dict[int, float]:
         idxs = [i for i in idxs if comps[i][which]["avg"] is not None]
