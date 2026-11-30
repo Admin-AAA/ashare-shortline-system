@@ -12,6 +12,7 @@ import { classifyHorizon } from "../utils/equityCurve";
 import { RankBadge, RankSortBar } from "../components/RankSortBar";
 import { DEFAULT_SORT, horizonMetrics, sortStrategies, type SortState } from "../utils/strategyRank";
 import { DataReadinessBanner, DataReadinessNote } from "../components/DataReadinessNote";
+import { StrategyPicksPanel } from "../components/StrategyPicksPanel";
 
 type Target = { sid: string; date: string; code: string };
 const SCHEDULE_OVERRIDE: Record<string, string> = { "mid-block-trade-premium": "每晚约 21:00 大宗数据发布后选股" };
@@ -57,7 +58,7 @@ export function HorizonPage({ horizon, view = "strategies" }: { horizon: H; view
             ? <section className="panel hz-pad"><EmptyState icon={<Layers size={32} />} title={`暂无通过回测的${hz}策略`} reason="候选思路在最近12个月或历史分段回测中不达标，未上线；淘汰原因见下方。" /></section>
             : (<>
                 <section className="panel hz-pad"><RankSortBar sort={sort} onChange={setSort} /></section>
-                <div className="hz-grid">{rankedList.map((s) => <StrategyCard key={s.id} s={s} rz={rz} />)}</div>
+                <div className="hz-grid">{rankedList.map((s) => <StrategyCard key={s.id} s={s} rz={rz} horizon={horizon} />)}</div>
               </>)}
           <Rejected items={rejected} />
         </>
@@ -159,7 +160,7 @@ const Kpi = ({ label, value, tone, cls, title }: { label: string; value: string;
 );
 
 /* ---------- 策略卡 ---------- */
-function StrategyCard({ s, rz }: { s: HorizonStrategy; rz: Realized }) {
+function StrategyCard({ s, rz, horizon }: { s: HorizonStrategy; rz: Realized; horizon: H }) {
   const [open, setOpen] = useState(false);
   const m = s.metrics.recent_12m ?? {};
   const ex = m as HorizonMetrics & { excess?: number; bench?: number };
@@ -231,6 +232,7 @@ function StrategyCard({ s, rz }: { s: HorizonStrategy; rz: Realized }) {
         <button className="hz-link" onClick={() => setOpen(!open)}>{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />} 回测口径说明</button>
       )}
       {open && <p className="hz-note">{s.metrics.note}</p>}
+      <StrategyPicksPanel horizon={horizon} strategyId={s.id} strategyName={s.name} />
     </article>
   );
 }

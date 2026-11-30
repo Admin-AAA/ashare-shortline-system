@@ -21,6 +21,7 @@ import { formatBj } from "../utils/time";
 import { RankBadge, RankSortBar } from "../components/RankSortBar";
 import { DEFAULT_SORT, sortStrategies, standaloneMetrics, type RankFields, type SortState } from "../utils/strategyRank";
 import { DataReadinessNote } from "../components/DataReadinessNote";
+import { StrategyPicksPanel } from "../components/StrategyPicksPanel";
 
 type StrategyWindowDays = 30 | 180;
 
@@ -384,22 +385,23 @@ function CalledCard({ item, windowDays, rank }: { item: StrategyListItem; window
         </div>
       )}
 
+      <StrategyPicksPanel horizon="short" strategyId={item.skill_id} strategyName={item.name} />
       <button
         onClick={() => navigate("/history", { params: { strategy_id: item.skill_id, strategy_name: item.name } })}
         style={{
           display: "flex",
           alignItems: "center",
           gap: 4,
-          marginTop: "var(--space-3)",
+          marginTop: "var(--space-2)",
           background: "transparent",
           border: "none",
-          color: "var(--accent)",
+          color: "var(--muted)",
           cursor: "pointer",
           fontSize: "var(--text-sm)",
           padding: 0,
         }}
       >
-        <History size={14} /> 查看该策略推荐历史 →
+        <History size={14} /> 在历史页筛选 →
       </button>
 
       <BacktestReturnsBlock item={item} />
@@ -450,6 +452,7 @@ function DormantCard({ item, rank }: { item: StrategyListItem; rank?: RankFields
       </div>
 
       <BacktestReturnsBlock item={item} />
+      <StrategyPicksPanel horizon="short" strategyId={item.skill_id} strategyName={item.name} />
 
       <StrategyDetailLink item={item} />
       <CardFooter item={item} />
