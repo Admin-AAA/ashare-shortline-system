@@ -404,6 +404,7 @@ def _rolling_metrics_into(rows: list[dict[str, Any]]) -> int | None:
     """
     import datetime as _rdt
 
+    from app.services import midterm_service as _ms
     from app.services.rolling_r12 import ROLLING_STALE_DAYS, recent_12m_rows
 
     got = recent_12m_rows()
@@ -412,7 +413,13 @@ def _rolling_metrics_into(rows: list[dict[str, Any]]) -> int | None:
     cutoff, window_label, by_sid = got
     stale = (_dt.date.today() - _rdt.date.fromisoformat(cutoff)).days > ROLLING_STALE_DAYS
     for r in rows:
-        v = by_sid.get(str(r.get("id")))
+        sid = str(r.get("id"))
+        # 带行情闸门的策略：滚动 staging 回放是在加闸门之前生成的（旧规则，闸门关着的日子也出票），
+        # 不覆盖成滚动数字，保留已按闸门重算的研究快照 recent_12m。等 rolling 重建按现行规则重跑后再恢复。
+        if (_ms.STRATEGIES.get(sid) or {}).get("market_gate"):
+            r["rolling_skipped_gate"] = True
+            continue
+        v = by_sid.get(sid)
         m = r.get("metrics") or {}
         snap = m.get("recent_12m") or {}
         # 滚动窗口里 0 笔（低频策略近 12 个月没信号）时保留快照数字排序，并标 low_activity 提示；
