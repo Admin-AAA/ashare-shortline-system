@@ -25,17 +25,25 @@ GOAL_MIN_UNIQUE_TRADES = 30  # 独有信号少于此数的策略只报数、不�
 FULLHIST_START = "2022-04-01"
 PROD_START = "2025-10-01"  # 研究逐笔到 2025-09-30，生产结算从这天起
 RESEARCH_TRADES = Path(__file__).resolve().parents[2] / "data" / "midterm" / "fullhist_research_trades.parquet"
+# 研究段逐笔扣 0.07%，生产段扣 0.27%（税费 0.07% + 双边滑点 0.20%）。把研究段补到 0.27% 让净合计同口径。
+RESEARCH_TO_PROD_COST_GAP = 0.20
 
 
 def load_research_trades(path: Path | None = None) -> list[dict[str, Any]]:
-    """2022-04～2025-09 研究回测逐笔（strategy_id, signal_date, code, net, bench；net 已扣 0.07%）。文件不存在返回空表。"""
+    """2022-04～2025-09 研究回测逐笔（strategy_id, signal_date, code, net, bench）。
+
+    文件里 net 与 bench 都扣 0.07%；生产段扣 0.27%。这里把研究段的 net 与 bench **同时**补扣 0.20%，
+    使「净合计」也是 0.27% 真实成本口径。两段同时补扣，差额 net−bench 不变，所以「超额合计」
+    在修正前后完全相等（判定不受影响），只有净合计从虚高 0.20pp/笔 变成真实。"""
     import pandas as pd
 
     p = path or RESEARCH_TRADES
     if not p.exists():
         return []
     df = pd.read_parquet(p)
-    return [{"strategy_id": str(a), "signal_date": str(b), "code": str(c), "net": float(d), "bench": float(e)}
+    return [{"strategy_id": str(a), "signal_date": str(b), "code": str(c),
+             "net": float(d) - RESEARCH_TO_PROD_COST_GAP,
+             "bench": float(e) - RESEARCH_TO_PROD_COST_GAP}
             for a, b, c, d, e in zip(df["strategy_id"], df["signal_date"], df["code"], df["net"], df["bench"])]
 
 
