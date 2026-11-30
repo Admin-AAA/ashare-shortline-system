@@ -77,8 +77,8 @@ export function QualityStrip({ quality, realized, realizedKind = "前瞻", reali
   return (
     <div className="qs" style={style}>
       <div className="qs__chipcol"><QualityChip quality={quality} /></div>
-      <Pair label="近12个月" tip={`回测，已扣 0.27% 成本，每笔平均 / 中位数 / 笔数\n两头各去5%后的均值 ${fmt(a?.trim_both5)}`} avg={a?.avg} median={a?.median} n={a?.n} />
-      <Pair label="2024-01 至今" tip={`2024-01 至今（约2.8年）回测，已扣 0.27% 成本，每笔平均 / 中位数 / 笔数`} avg={b?.avg} median={b?.median} n={b?.n}
+      <Pair label="近12个月" tip={`回测研究口径（多数策略扣 0.3%/笔、部分 0.07%；生产结算扣 0.27%），每笔平均 / 中位数 / 笔数\n两头各去5%后的均值 ${fmt(a?.trim_both5)}`} avg={a?.avg} median={a?.median} n={a?.n} />
+      <Pair label="2024-01 至今" tip={`2024-01 至今（约2.8年）回测研究口径（多数扣 0.3%/笔），每笔平均 / 中位数 / 笔数`} avg={b?.avg} median={b?.median} n={b?.n}
         extra={<i title="两头各去 5% 后的平均">去极值 <span className={cls(b?.trim_both5)}>{fmt(b?.trim_both5)}</span></i>} />
       <Pair label={copy.label} tip={copy.tip} avg={realized?.avg} median={realized?.median} n={realized?.n ?? 0} low={low} />
       {replay && <Pair label={replay.label} tip={replay.tip + replayNote} avg={replay.stats?.avg} median={replay.stats?.median} n={pn} low={replayLow} />}
