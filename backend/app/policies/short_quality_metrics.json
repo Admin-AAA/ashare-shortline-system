@@ -302,13 +302,18 @@
     "trim5": 2.441,
     "label": "稳健型：多数交易都赚一点",
     "robust": true,
-    "draw_share": 1.0
+    "draw_share": 1.0,
+    "excess_hs300": 1.32,
+    "hs300_avg": 0.74,
+    "beat_hs300": 60.9
    },
    "N3": null,
    "label": "稳健型：多数交易都赚一点",
    "label_rule": "近12个月：两头各去5%后均值>0 且 中位数>0 为稳健型（§285）。N3 段待 2024 起面板生成后补。",
    "pass": null,
-   "fail": []
+   "fail": [],
+   "hs300_basis": "逐笔：策略净收益 − 同持有期沪深300（买入日开盘→卖出日收盘，不扣成本）；用近12个月面板 base 抽样那次逐笔；§309，只展示",
+   "n3_pending": "2024 起面板未生成；N3 段（稳健/彩票的跨期一致性）待补齐后由 research_s282_short_quality.py 统一计算"
   },
   "volume-platform-breakout": {
    "standard": "§282(R12)",
@@ -321,13 +326,18 @@
     "trim5": 0.908,
     "label": "稳健型：多数交易都赚一点",
     "robust": true,
-    "draw_share": 1.0
+    "draw_share": 1.0,
+    "excess_hs300": 1.46,
+    "hs300_avg": 0.63,
+    "beat_hs300": 55.2
    },
    "N3": null,
    "label": "稳健型：多数交易都赚一点",
    "label_rule": "近12个月：两头各去5%后均值>0 且 中位数>0 为稳健型（§285）。N3 段待 2024 起面板生成后补。",
    "pass": null,
-   "fail": []
+   "fail": [],
+   "hs300_basis": "逐笔：策略净收益 − 同持有期沪深300（买入日开盘→卖出日收盘，不扣成本）；用近12个月面板 base 抽样那次逐笔；§309，只展示",
+   "n3_pending": "2024 起面板未生成；N3 段（稳健/彩票的跨期一致性）待补齐后由 research_s282_short_quality.py 统一计算"
   }
  }
 }

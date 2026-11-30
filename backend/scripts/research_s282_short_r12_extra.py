@@ -105,6 +105,7 @@ def main():
                     s = sim[k]
                     r["net"], r["en"], r["ex"] = (s if s else (None, None, None))
                     picks[v].append(r)
+            base_rows = [r for r in picks["base"] if r["net"] is not None]
             per = [one([r for r in picks[v] if r["net"] is not None]) for v in names]
             per = [x for x in per if x]
             # 21 次抽样取均值（同 §282）
@@ -116,6 +117,17 @@ def main():
             agg["label"] = "稳健型：多数交易都赚一点" if agg["robust"] else "彩票型：靠少数暴涨，多数时候原地踏步"
             agg["draw_share"] = round(sum(1 for x in per if x["robust"]) / len(per), 2)
             agg["window"] = "仅近12个月（2024 起面板未生成，N3 缺）"
+            try:
+                import sys as _s, pandas as _pd
+                _s.path.insert(0, str(B / "scripts/midterm"))
+                from s309_excess_hs300 import load_hs300, idx_returns, summarize
+                ix = load_hs300()
+                en = [r["en"] for r in base_rows]
+                exd = [r["ex"] for r in base_rows]
+                rets = [r["net"] for r in base_rows]
+                agg.update(summarize(rets, idx_returns(ix, en, exd, "close")))
+            except Exception as _e:
+                print("hs300 skip", sid, _e, flush=True)
             out[sid] = agg
             print(sid, json.dumps(agg, ensure_ascii=False), flush=True)
             del cards, bars, sim, rows_by, picks

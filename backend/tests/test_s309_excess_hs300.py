@@ -43,5 +43,10 @@ def test_metrics_files_have_hs300_fields():
             assert abs((q["avg"] - q["hs300_avg"]) - q["excess_hs300"]) < 0.03, (sid, w)
     s = json.loads((B / "app/policies/short_quality_metrics.json").read_text())
     for g, e in s["skills"].items():
+        # N3 段物理缺失（只算了近12个月面板）时显式标 n3_pending，不编造数字，跳过该窗口校验。
+        pending = bool(e.get("n3_pending"))
         for w in ("R12", "N3"):
+            if w == "N3" and pending:
+                assert e.get("N3") is None
+                continue
             assert "excess_hs300" in e[w] and 0 <= e[w]["beat_hs300"] <= 100, (g, w)
