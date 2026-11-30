@@ -121,7 +121,14 @@ export function EquityCurve<T = CurveItem>({ items, classify }: { items: T[]; cl
         <span className="small muted">沪深300</span>
         <b className={`num ${lastBench == null ? "" : tone(lastBench)}`}>{pts.length ? benchLabel : "—"}<span className="eq__unit">%</span></b>
       </div>
-      <div className="eq__note eq__note--caliber small muted">{CALIBER}</div>
+      <div className="eq__note eq__note--caliber small muted">
+        {CALIBER}
+        <span
+          className="eq__help"
+          title="资金门槛：曲线按「每笔都买一份」累计。中线同时在场平均约 104 笔、峰值 266 笔，要完整兑现在场票的收益需备足约 100 多份资金；钱不够时按 20 份槽位滚动，每笔收益会从 +2.27% 降到约 +1.64%（按比例缩水）。只看每笔平均会高估实际能拿到的钱。"
+          style={{ marginLeft: 6, cursor: "help", border: "1px solid currentColor", borderRadius: "50%", display: "inline-block", width: 14, height: 14, lineHeight: "12px", textAlign: "center", fontSize: 10 }}
+        >?</span>
+      </div>
       {benchNote && <div className="eq__note small muted">{benchNote}</div>}
       {pts.length ? (
         <svg className="eq__svg" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`收益曲线：${pts[0].date} 至 ${last!.date}，${pts.length} 个入账日${c.openCount ? `（含 ${c.openCount} 笔持仓浮动）` : ""}，策略累计 ${signed(last!.cum, 1)} 个百分点${lastBench == null ? "" : `，沪深300 ${signed(lastBench, 1)}%`}，最大回撤 ${c.maxDrawdown.toFixed(1)} 个百分点`} onMouseMove={onMove} onMouseLeave={() => setHover(null)}>

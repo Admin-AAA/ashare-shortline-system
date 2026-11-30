@@ -36,7 +36,7 @@ function Row({ title, w }: { title: string; w?: ReturnSourceWindow }) {
 }
 
 export const HS300_HINT = "比沪深300多赚＝每笔策略收益（已扣成本）减去同一持有期（买入日到卖出日）买沪深300的涨幅，按笔取平均。" +
-  "和「每笔超额（同市值对照）」不同：同市值对照比的是同日同市值的股票，已把小盘风格的行情扣掉，看选股本事；沪深300没扣这个风格，小盘股行情好时这个数会偏大。只展示，不参与达标判定。";
+  "和「每笔超额（对比全市场等权）」不同：每笔超额比的是全市场等权指数 EWALL.A 且同扣成本，是达标判定用的口径；沪深300没扣小盘风格，小盘股行情好时这个数会偏大。只展示，不参与达标判定。";
 
 export function Hs300Line({ quality }: { quality?: ReturnSourceQuality | null }) {
   const a = quality?.R12?.excess_hs300, b = quality?.N3?.excess_hs300;

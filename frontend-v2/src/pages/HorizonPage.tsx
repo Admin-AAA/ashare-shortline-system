@@ -196,12 +196,12 @@ function StrategyCard({ s, rz, horizon }: { s: HorizonStrategy; rz: Realized; ho
         <Kpi label="PF" value={m.pf != null ? m.pf.toFixed(2) : "—"} />
         <Kpi label="组合收益" value={pct(m.tot, 1)} cls={pnl(m.tot)} />
         <Kpi label="最大回撤" value={m.mdd != null ? `${m.mdd.toFixed(1)}%` : "—"} />
-        {ex.excess != null && <Kpi label="每笔超额（同市值对照）" value={pct(ex.excess)} cls={pnl(ex.excess)} title="比同日同市值五分位的股票平均多赚多少（已扣掉小盘风格的行情，看选股本事）" />}
+        {ex.excess != null && <Kpi label="每笔超额（对比全市场等权）" value={pct(ex.excess)} cls={pnl(ex.excess)} title="每笔收益减同一持有期全市场等权指数（EWALL.A）涨幅，按笔平均；基准与策略结算同扣成本。看的是选股是否跑赢「随便买一篮子」。" />}
         {hs.r12 != null && <Kpi label="比沪深300多赚·近12个月" value={pct(hs.r12)} cls={pnl(hs.r12)} title={HS300_HINT} />}
         {hs.n3 != null && <Kpi label="比沪深300多赚·近3年" value={pct(hs.n3)} cls={pnl(hs.n3)} title={HS300_HINT} />}
       </div>
       {(hs.r12 != null || hs.n3 != null) && <div className="hz-muted" style={{ fontSize: "var(--text-xs)", marginTop: 4 }}>
-        「比沪深300多赚」＝每笔收益减同期买沪深300的涨幅；「每笔超额」比的是同市值的股票，已扣掉小盘风格，两者不一样。只展示，不参与达标判定。</div>}
+        「每笔超额」对比的是全市场等权指数（EWALL.A，扣成本），是达标判定用的口径；「比沪深300多赚」是指数对照，没扣小盘风格，小盘股行情好时会偏大，只展示、不参与判定。</div>}
       <ReturnSourceBlock quality={s.metrics.quality} />
       {phases.length > 0 && (
         <>
