@@ -1215,6 +1215,18 @@ def is_signal_day(strategy_id: str, d: _dt.date) -> bool:
     return schedule == "weekly" or d.day <= 7
 
 
+def _st_blocked_codes(db, as_of: str) -> set[str]:
+    """该信号日不可交易的 ST / 退市股代码集合。
+
+    统一口径：is_st=1、名称含 ST、或名称含「退」（退市整理期）三者任一即排除。
+    此前 _universe 只用 name LIKE '%ST%'，其它选股池用 is_st=1 OR ST OR 退，两套口径会让
+    replay 与实盘选出不同的票（库里有 838 只 code 的 is_st 翻过）。所有中线选股池都走这一个函数。"""
+    return {r[0] for r in db.execute(text(
+        "SELECT code FROM stock_metadata_history "
+        "WHERE (is_st=1 OR name LIKE '%ST%' OR name LIKE '%退%') "
+        "AND effective_from<=:d AND (effective_to IS NULL OR effective_to>:d)"), {"d": as_of})}
+
+
 def _universe(db, as_of: str, limit: int) -> list[dict[str, Any]]:
     dates = [r[0] for r in db.execute(text(
         "SELECT DISTINCT trade_date FROM daily_kbars WHERE code='000001' AND trade_date<=:d "
@@ -1234,9 +1246,7 @@ def _universe(db, as_of: str, limit: int) -> list[dict[str, Any]]:
           AND LEFT(b.code,1) NOT IN ('4','8','9')
         ORDER BY b.total_mv ASC LIMIT {int(limit) * 3}
     """), {"d20x": dates[20], "d": as_of, "d250": d250, "bd": basic_date}).mappings().all()
-    st = {r[0] for r in db.execute(text(
-        "SELECT code FROM stock_metadata_history WHERE name LIKE '%ST%' AND effective_from<=:d "
-        "AND (effective_to IS NULL OR effective_to>:d)"), {"d": as_of})}
+    st = _st_blocked_codes(db, as_of)
     names = dict(db.execute(text("SELECT code,name FROM stocks")).all())
     out = []
     for r in rows:
@@ -1268,9 +1278,7 @@ def _lowprice_universe(db, as_of: str, limit: int, rank_n: int = 200, min_close:
         WHERE b.trade_date=:bd AND b.total_mv>0 AND a.amt20>3e7 AND today.close> :mc
           AND LEFT(b.code,1) NOT IN ('4','8','9')
     """), {"d20x": dates[20], "d": as_of, "d250": dates[250], "bd": basic_date, "mc": min_close}).mappings().all()
-    st = {r[0] for r in db.execute(text(
-        "SELECT code FROM stock_metadata_history WHERE (is_st=1 OR name LIKE '%ST%' OR name LIKE '%退%') "
-        "AND effective_from<=:d AND (effective_to IS NULL OR effective_to>:d)"), {"d": as_of})}
+    st = _st_blocked_codes(db, as_of)
     pool = [r for r in rows if r["code"] not in st]
     by_px = sorted(pool, key=lambda r: (float(r["close"]), r["code"]))[:rank_n]
     by_mv = sorted(pool, key=lambda r: (float(r["total_mv"]), r["code"]))[:rank_n]
@@ -1332,9 +1340,7 @@ def _smallcap_div_universe(db, as_of: str, limit: int, pool_n: int = 400, factor
         WHERE b.trade_date=:bd AND b.total_mv>0 AND b.pe_ttm>0 AND a.amt20>3e7
           AND LEFT(b.code,1) NOT IN ('4','8','9')
     """), {"d20x": dates[20], "d": as_of, "d250": dates[250], "bd": basic_date}).mappings().all()
-    st = {r[0] for r in db.execute(text(
-        "SELECT code FROM stock_metadata_history WHERE (is_st=1 OR name LIKE '%ST%' OR name LIKE '%退%') "
-        "AND effective_from<=:d AND (effective_to IS NULL OR effective_to>:d)"), {"d": as_of})}
+    st = _st_blocked_codes(db, as_of)
     pool = sorted([r for r in rows if r["code"] not in st], key=lambda r: (float(r["total_mv"]), r["code"]))[:pool_n]
     if factor == "r20":  # §315-D SMR_W：池内近20个交易日涨跌幅（复权，逐日 pct_chg 限 ±35% 连乘）升序取 limit 只
         r20 = _r20_map(db, [r["code"] for r in pool], dates, as_of)
@@ -1848,12 +1854,8 @@ def sector_dip_stabilize_candidates(db, as_of: str) -> list[dict[str, Any]] | No
         "SELECT code, COUNT(*) as cnt FROM daily_kbars WHERE trade_date<=:d GROUP BY code"),
         {"d": as_of}).all()
     age_map = {code: int(cnt) for code, cnt in age_rows}
-    # ST 判定（同 _liq_ok 口径）
-    st_rows = db.execute(text(
-        "SELECT code FROM stock_metadata_history WHERE (is_st=1 OR name LIKE '%ST%' OR name LIKE '%退%') "
-        "AND effective_from<=:d AND (effective_to IS NULL OR effective_to>:d)"),
-        {"d": as_of}).all()
-    st_codes = {r[0] for r in st_rows}
+    # ST 判定（统一口径，见 _st_blocked_codes）
+    st_codes = _st_blocked_codes(db, as_of)
     # 与其它 *_candidates 一致：落盘带股票名（此前漏写，前端「名称」列只能显示 —）
     names = dict(db.execute(text("SELECT code,name FROM stocks")).all())
 
@@ -1971,9 +1973,7 @@ def repurchase_plan_candidates(db, as_of: str) -> list[dict[str, Any]] | None:
         WHERE b.trade_date=:bd AND b.code IN :codes
     """).bindparams(bindparam("codes", expanding=True))
     rows = db.execute(q, {"d20x": dates[20], "d": as_of, "d250": dates[250], "bd": bd, "codes": codes}).mappings().all()
-    st = {r[0] for r in db.execute(text(
-        "SELECT code FROM stock_metadata_history WHERE name LIKE '%ST%' AND effective_from<=:d "
-        "AND (effective_to IS NULL OR effective_to>:d)"), {"d": as_of})}
+    st = _st_blocked_codes(db, as_of)
     names = dict(db.execute(text("SELECT code,name FROM stocks WHERE code IN :codes").bindparams(
         bindparam("codes", expanding=True)), {"codes": codes}).all())
     out = []
@@ -2036,9 +2036,7 @@ def _liq_ok(db, as_of: str, dates: list[str], codes: list[str]) -> dict[str, dic
         WHERE b.trade_date=(SELECT MAX(trade_date) FROM daily_basic WHERE trade_date<=:d) AND b.code IN :codes
     """).bindparams(bindparam("codes", expanding=True))
     rows = db.execute(q, {"d20x": dates[20], "d": as_of, "d250": dates[250], "codes": codes}).mappings().all()
-    st = {r[0] for r in db.execute(text(
-        "SELECT code FROM stock_metadata_history WHERE name LIKE '%ST%' AND effective_from<=:d "
-        "AND (effective_to IS NULL OR effective_to>:d)"), {"d": as_of})}
+    st = _st_blocked_codes(db, as_of)
     return {r["code"]: dict(r) for r in rows if r["code"] not in st and r["amt20"] and float(r["amt20"]) > 5e7}
 
 
@@ -2179,9 +2177,7 @@ def lowturn_lowvol_candidates(db, as_of: str, top_n: int = 10) -> list[dict[str,
     ratio = (mv["close_t"].astype(float) / mv["close_bd"]).where(mv["close_bd"] > 0, 1.0)
     mv["mvd"] = mv["total_mv"].astype(float) * ratio  # = 总股本 × 当日收盘（研究口径）
     mv["rk_mv"] = mv["mvd"].rank(ascending=False, method="first")
-    st = {r[0] for r in db.execute(text(
-        "SELECT code FROM stock_metadata_history WHERE name LIKE '%ST%' AND effective_from<=:d "
-        "AND (effective_to IS NULL OR effective_to>:d)"), {"d": as_of})}
+    st = _st_blocked_codes(db, as_of)
     mv = mv[(mv["rk_mv"] >= 200) & (mv["rk_mv"] <= 1500) & (mv["close_t"].astype(float) >= 3) & ~mv["code"].isin(st)]
     if mv.empty:
         return []
@@ -2281,9 +2277,7 @@ def dividend_lowvol_candidates(db, as_of: str, top_n: int = 10) -> list[dict[str
     mv["close"] = mv["close"].astype(float)
     mv["mvd"] = mv["total_share"] * mv["close"]  # 万股 × 元 = 万元（研究口径）
     mv["rk_mv"] = mv["mvd"].rank(ascending=False, method="first")
-    st = {r[0] for r in db.execute(text(
-        "SELECT code FROM stock_metadata_history WHERE name LIKE '%ST%' AND effective_from<=:d "
-        "AND (effective_to IS NULL OR effective_to>:d)"), {"d": as_of})}
+    st = _st_blocked_codes(db, as_of)
     mv = mv[(mv["rk_mv"] <= 1500) & (mv["close"] >= 3) & ~mv["code"].isin(st)]
     if mv.empty:
         return []
@@ -3784,6 +3778,11 @@ def generate_block_trade_picks(db, as_of: str, apply_daily_cap: bool = False, da
 
 
 _REALIZED_FINAL: dict[tuple[str, str, int], dict[str, Any]] = {}
+# 已平仓结算的写入时刻：数据版本指纹（MAX(id)/MAX(trade_date)）发现不了对旧日K的原地改写
+# （除权修正、错误数据回补），已平仓结果会一直停在旧值直到进程重启。按 max_age 兜底过期重算，
+# 并保留 clear_realized_cache() 供数据修复后立即清理。
+_REALIZED_FINAL_TS: dict[tuple[str, str, int], float] = {}
+_FINAL_MAX_AGE = 1800.0
 # 待买入 / 持有中的结算依赖最新日K：按「日K + 涨跌停表」的库内数据版本缓存（Prefect 写入新日K后版本立刻变），
 # 版本变了或超过 _LIVE_MAX_AGE 秒就整体作废。条目数 = 未平仓股票数（约千级），另设上限防意外膨胀。
 _REALIZED_LIVE: dict[tuple[str, str, int], dict[str, Any]] = {}
@@ -3804,8 +3803,12 @@ def _realize(db, code: str, signal_date: str, hold: int = HOLD_DAYS) -> dict[str
     （由 prefetch_realized 批量填充并校验版本），没有再单查。"""
     key = (code, signal_date, hold)
     hit = _REALIZED_FINAL.get(key)
-    if hit is not None:
+    if hit is not None and time.time() - _REALIZED_FINAL_TS.get(key, 0.0) < _FINAL_MAX_AGE:
         return dict(hit)
+    if hit is not None:
+        # 过期（可能历史日K被修复过）：丢掉旧结果重算
+        _REALIZED_FINAL.pop(key, None)
+        _REALIZED_FINAL_TS.pop(key, None)
     live = _REALIZED_LIVE.get(key)
     if live is not None:
         return dict(live)
@@ -3814,9 +3817,20 @@ def _realize(db, code: str, signal_date: str, hold: int = HOLD_DAYS) -> dict[str
     return out
 
 
+def clear_realized_cache() -> None:
+    """清空已平仓/持有中结算缓存。数据修复（历史日K原地改写、除权修正）后调用，让页面立刻用新数据重算。"""
+    _REALIZED_FINAL.clear()
+    _REALIZED_FINAL_TS.clear()
+    with _LIVE_LOCK:
+        _REALIZED_LIVE.clear()
+        _LIVE_STATE["version"] = None
+        _LIVE_STATE["ts"] = 0.0
+
+
 def _remember_realized(key: tuple[str, str, int], out: dict[str, Any], version: Any) -> None:
     if out["status"] in ("closed", "skipped"):
         _REALIZED_FINAL[key] = dict(out)
+        _REALIZED_FINAL_TS[key] = time.time()
         return
     with _LIVE_LOCK:
         # 只在版本没被别的请求切换时写入，避免旧数据算出的结果挂到新版本下
@@ -3893,11 +3907,14 @@ def prefetch_realized(db, batches: list[tuple[str, str, list[str]]]) -> None:
 
 def _missing_realized(batches: list[tuple[str, str, list[str]]]) -> dict[str, list[tuple[str, int]]]:
     need: dict[str, list[tuple[str, int]]] = {}
+    now = time.time()
     for sid, signal_date, codes in batches:
         hold = _hold(sid)
         for code in codes:
             key = (code, signal_date, hold)
-            if key in _REALIZED_FINAL or key in _REALIZED_LIVE:
+            # 已平仓缓存超过 _FINAL_MAX_AGE 视为缺失，重新结算（历史日K可能被修复过）
+            fresh_final = key in _REALIZED_FINAL and now - _REALIZED_FINAL_TS.get(key, 0.0) < _FINAL_MAX_AGE
+            if fresh_final or key in _REALIZED_LIVE:
                 continue
             need.setdefault(code, []).append((signal_date, hold))
     return need
