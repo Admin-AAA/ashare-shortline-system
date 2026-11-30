@@ -1216,12 +1216,20 @@ def _parse_max_candidate_score(fa_str: str | None) -> float | None:
 
 
 def _decode_filter_audit(blob) -> dict:
-    """过滤审计列 payload_z 是 zlib 压缩的 JSON 字节串（修订 0030 起）；还原成 dict，空/坏值返回 {}。"""
+    """还原过滤审计：生产列 payload_z 是 zlib 压缩的 JSON 字节串（修订 0030 起）；
+    已解压的 JSON 字符串/字典原样解析。空/坏值返回 {}。"""
     if not blob:
         return {}
-    try:
-        import zlib
+    import zlib
 
+    if isinstance(blob, dict):
+        return blob
+    if isinstance(blob, str):
+        try:
+            return json.loads(blob)
+        except ValueError:
+            return {}
+    try:
         return json.loads(zlib.decompress(blob).decode("utf-8"))
     except (TypeError, ValueError, zlib.error):
         return {}
