@@ -65,15 +65,21 @@ test("default date opens today when today already has a run", () => {
 });
 
 test("before open with no run today, default to the prior batch still inside its buy window", () => {
-  // 周一 08:00：今天(11-30)还没跑，11-27 收盘选的票在 11-30 09:15 前仍可买 → 打开 11-27。
+  // 周一 08:00：今天(11-30)还没跑，11-27 收盘选的票在 11-30 09:25 开盘前仍可买 → 打开 11-27。
   const runs = [{ trade_date: "2026-11-27" }];
   assert.equal(defaultPoolDate("2026-11-30", "2026-11-30T08:00", runs), "2026-11-27");
 });
 
-test("after the buy deadline, default back to today", () => {
-  // 11-30 09:20 已过 09:15 买入截止，且今天还没有 run → 回到今天（显示尚未运行）。
+test("during the placing-order window (09:15-09:25) still shows the prior batch", () => {
+  // 09:20 用户正在挂单，虽然过了 09:15 集合竞价开始，但 09:25 才开盘成交，页面应仍显示 11-27。
   const runs = [{ trade_date: "2026-11-27" }];
-  assert.equal(defaultPoolDate("2026-11-30", "2026-11-30T09:20", runs), "2026-11-30");
+  assert.equal(defaultPoolDate("2026-11-30", "2026-11-30T09:20", runs), "2026-11-27");
+});
+
+test("after the open (09:25), default back to today", () => {
+  // 11-30 09:26 已开盘，今天还没有 run → 回到今天（显示尚未运行）。
+  const runs = [{ trade_date: "2026-11-27" }];
+  assert.equal(defaultPoolDate("2026-11-30", "2026-11-30T09:26", runs), "2026-11-30");
 });
 
 test("no runs at all defaults to today", () => {

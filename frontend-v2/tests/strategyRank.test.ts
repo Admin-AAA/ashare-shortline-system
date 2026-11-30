@@ -58,7 +58,8 @@ test("does not mutate input", () => {
 test("isSunk", () => {
   assert.equal(isSunk(undefined), true);
   assert.equal(isSunk({ rank_score: 10, rank_flags: [] }), false);
-  assert.equal(isSunk({ rank_score: 10, rank_flags: ["stale_data"] }), true);
+  // 数据过期 / 样本不足不再沉底（6b7277e8），只有缺指标（rank_score 为空）才沉底。
+  assert.equal(isSunk({ rank_score: 10, rank_flags: ["stale_data"] }), false);
   assert.equal(isSunk({ rank_score: null, rank_flags: [] }), true);
 });
 

@@ -162,7 +162,7 @@ def build_cockpit_recommendation(rec: Any, watch: Any = None) -> CockpitRecommen
         preset_name=_get(rec, "preset_name"),
         preset_id=_get(rec, "preset_id"),
         run_name=_get(rec, "run_name"),
-        ideal_buy=_as_float_or_none(feature_snapshot.get("ideal_buy")),
+        ideal_buy=_display_ideal_buy(feature_snapshot.get("ideal_buy"), _get(rec, "recommend_price")),
         secondary_buy=_as_float_or_none(feature_snapshot.get("secondary_buy")),
         stop_loss=_display_stop_loss(feature_snapshot.get("stop_loss"), _get(rec, "recommend_price")),
         take_profit=_as_float_or_none(feature_snapshot.get("take_profit")),
@@ -328,7 +328,7 @@ def serialize_recommendation(
         "recommend_price": _get(rec, "recommend_price"),
         "stop_loss": _display_stop_loss(feature_snapshot.get("stop_loss"), _get(rec, "recommend_price")),
         "take_profit": feature_snapshot.get("take_profit"),
-        "ideal_buy": feature_snapshot.get("ideal_buy"),
+        "ideal_buy": _display_ideal_buy(feature_snapshot.get("ideal_buy"), _get(rec, "recommend_price")),
         "secondary_buy": feature_snapshot.get("secondary_buy"),
         "bucket": _get(rec, "bucket") or "",
         "final_score": _get(rec, "final_score"),
@@ -502,6 +502,20 @@ def _display_stop_loss(raw_stop: Any, recommend_price: Any) -> float | None:
     if price and price > 0 and stop >= price:
         return round(price * (1 + _DISPLAY_STOP_LOSS_PCT / 100.0), 2)
     return stop
+
+
+def _display_ideal_buy(raw_ideal: Any, recommend_price: Any) -> float | None:
+    """展示用理想买点：买入目标不应高于参考价。旧快照 ideal_buy = max(ma10, ma20, 价×0.985)，
+    下跌趋势里被 MA20 抬到参考价之上（如 001280 理想 52.91 > 推荐 46.21），页面显示「理想买点」
+    比现价还高会误导。只修正展示：理想买点 > 参考价时退回参考价；target_touch 策略的真实入场
+    目标仍用快照原值结算，不受影响。"""
+    ideal = _as_float_or_none(raw_ideal)
+    price = _as_float_or_none(recommend_price)
+    if ideal is None:
+        return None
+    if price and price > 0 and ideal > price:
+        return round(price, 2)
+    return ideal
 
 
 # 降级信号关键词。后端 aggregator 在 Skill Agent 失败/数据缺失时会把标记写进

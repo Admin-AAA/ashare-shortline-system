@@ -66,7 +66,9 @@ export function formatPoolRunTime(iso?: string | null, tradeDate?: string) {
 /** 开盘前默认看哪一天：按信号日（trade_date）判断，而不是 run 的执行日——
  * 回放/补跑的执行日常晚于信号日，按执行日会把「周日跑的核对回放」误当成今天要买的批次。
  * 规则：今天（信号日=今天）已有 run → 今天；今天还没有，但最近一个信号日选出的票还没过买入截止
- * （信号日的下一交易日 09:15 前）→ 默认打开那个信号日；否则今天。
+ * （信号日的下一交易日 09:25 开盘前）→ 默认打开那个信号日；否则今天。
+ * 用 09:25 而非后端实盘截止 09:15：09:15 是集合竞价开始，真实开盘成交在 09:25，
+ * 09:15–09:25 这段用户正在挂单，页面不该翻到空白的今天。
  * 只做默认日选择，不改变任何推荐数据。nowBj 为北京时区「YYYY-MM-DDTHH:mm」。 */
 export function defaultPoolDate(
   today: string,
@@ -77,8 +79,8 @@ export function defaultPoolDate(
   if (dates.has(today)) return today;
   const prev = [...dates].filter((d) => d < today).sort().reverse()[0];
   if (!prev) return today;
-  // 截止时间 = 信号日之后的下一交易日 09:15（北京时间，跳过周末）。nowBj 同一时区字符串，可字典序比较。
-  const deadline = `${nextWeekday(prev)}T09:15`;
+  // 截止时间 = 信号日之后的下一交易日 09:25（北京时间，跳过周末）。nowBj 同一时区字符串，可字典序比较。
+  const deadline = `${nextWeekday(prev)}T09:25`;
   return nowBj < deadline ? prev : today;
 }
 
