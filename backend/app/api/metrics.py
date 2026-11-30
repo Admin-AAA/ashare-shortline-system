@@ -132,13 +132,20 @@ def by_strategy(
     end_date: str | None = _end_date_q(),
     sample_scope: Literal["live_forward", "historical_replay"] = _sample_scope_q(),
 ):
-    return metrics_by_strategy(
+    rows = metrics_by_strategy(
         db,
         window_days=window_days,
         start_date=start_date,
         end_date=end_date,
         sample_scope=sample_scope,
     )
+    # 只展示现役短线策略：退役策略（陈小群、炒股养家等）的推荐历史不能残留进「策略表现」，
+    # 否则会把已退役策略的收益混在现役里误导去留判断。历史推荐本身仍保留在库中不删。
+    from app.services.standalone_strategies import standalone_strategy_ids
+    from app.services.workbench_service import sync_skills
+
+    active = set(standalone_strategy_ids(sync_skills(db)))
+    return [r for r in rows if str(r.get("strategy_id")) in active]
 
 
 @router.get("/by-setup")
