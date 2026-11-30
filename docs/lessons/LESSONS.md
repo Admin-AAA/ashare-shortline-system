@@ -2598,3 +2598,14 @@ W3 45/**64.44%**/**PF2.158**/Σ+84.6/**MDD−7.16** —— 三窗仍全部达标
   - **(c) 2027 年起带闸门的 4 条实盘单独跟踪；2027-06 底按 L-253 用 2027 年实盘复核闸门是否有效（闸门开着日子的独有超额合计为负且区间不跨 0，就去掉闸门或退出）。**
 - 吸收位置：`backend/app/services/midterm_service.py`（`MARKET_GATES`、`market_gate_state`、`_generate_picks_loop` 闸门判断、`classify_daily_status`、4 条的 `market_gate` 与 summary、`NON_SUE_CULL_PROTECTED` 加 mid-repurchase-plan、`NON_SUE_NEAR_DUP_DEMOTE_REASONS` 加 mid-dividend-increase-vol）、`backend/scripts/midterm/market_gate_onboard_metrics.py`、`backend/app/services/midterm_backtest_metrics.json`、`backend/tests/test_midterm_market_gate.py`、`backend/tests/test_midterm_api_fields.py`、`README.md`、`CLAUDE.md`。
 - 相关：L-224、L-247、L-250、L-252(f)、L-253、L-254。
+
+## L-257 纯内部人增持（非回购叠加）作独立中线信号无独有超额；短线现役 4 条按市场趋势分段都为正，加趋势闸门无收益空间
+
+- 状态：已关闭这两个方向。
+- 适用：中线事件类新策略探索；短线现役策略加市场级闸门的尝试。
+- 证据（`output/mid-newsignal-20261127/cands_insider.py`，`cands_insider.csv`；短线 `output/launch_20261130/short_gate.py`、`short_gate2.py`）：
+  - 纯增持：`holdertrade_in` 里 holder_type∈{C,G}（公司/高管，排除个人小额 P）的增持公告，信号日=公告后首个交易日，每日按增持比例取前 5，持 20 日，2022-04～2026-10。全部 3584 笔每笔超额 −0.84 [−1.26,−0.41]；增持≥0.5% 总股本 1270 笔 −1.43 [−2.07,−0.75]，2022-23 −1.99、2024-25 −1.64、2026 −0.10，三段全负。按 L-242 两维拆：增持≥0.5% 且前 20 日跌≥8% 233 笔 −0.86 [−2.46,+0.83]（区间跨 0，观察级都不给）；未跌组 767 笔 −1.75 [−2.52,−0.88]。同日同跌幅对照后的剩余超额 three 段也全负。与 L-243（回购+增持叠加 −1.53）方向一致：增持本身没有增量超额。
+  - 短线趋势闸门：现役 4 条（oversold-capital-reversal、rsi6-capitulation、sector-relative-strength-leader、volume-platform-breakout）逐笔按信号日 `mkt_eqw_ma60_ratio`（<1 弱市 / ≥1 强市）与 `mkt_eqw_ma20_ratio`（深弱/弱/强/深强四档）分组，每个现役策略在各段每笔超额都为正或接近 0，没有「样本足够（≥30 笔）且稳定为负」的分段可砍。唯一负段是 sector 在 ma20 深弱 11 笔 −0.35、volume-breakout 在 ma20 强 5 笔 −0.53，样本都不足。
+- 永久规则：**（a）不要再用「纯内部人增持」做独立买入信号，也不要用「增持 × 先跌」两维救它（§105 独立事件否决、L-243 回购+增持否决、本条纯增持否决，三次都负）。（b）短线现役 4 条不再尝试市场趋势闸门（ma60/ma20 分档）：各段都赚，没有可被闸门挡掉的亏损段。中线加闸门成立是因为抄底类只在弱市赚（L-254、L-256），短线四条的收益来源不依赖单一趋势档。**
+- 吸收位置：本文件；CLAUDE.md「已被大样本证伪」清单加增持方向。
+- 相关：L-238、L-242、L-243、L-254、L-256。
