@@ -79,7 +79,7 @@
 
 - 后端 8765、前端 5174、Prefect server/worker 由 launchd 托管；`./dev.sh status|restart|logs`。
 - Prefect worker 每个任务新开子进程并从磁盘主工作树加载代码：回放/重建期间不要对主工作树做 fast-forward。
-- 09:15–15:05（交易时段）与 21:00–23:35（21:00 晚间补数、21:30 盘后出票流水线、22:30 R12 重算、23:30 研究缓存）不重启后端、不切换代码；重启前跑 `backend/scripts/active_work_check.py`。时间常量在 `scheduler_pure.py`。
+- 重启不受时段限制，随时可以重启后端与 worker；重启前跑 `backend/scripts/active_work_check.py` 确认没有回放等长任务在跑即可。时间常量在 `scheduler_pure.py`。
 - 手动触发 formal run 必须带 `skip_aux_refresh=True`，否则会卡在辅助数据刷新。
 - 日志：`backend/logs/app.log`、`backend/logs/access.log`；告警 `grep '\[ALERT:' backend/logs/app.log`。
 
