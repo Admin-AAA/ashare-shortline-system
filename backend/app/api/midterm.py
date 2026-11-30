@@ -394,12 +394,13 @@ def _detail(db, horizon, strategy_id, signal_date, code, before, after):
     return out
 
 
-def _rolling_metrics_into(rows: list[dict[str, Any]]) -> None:
+def _rolling_metrics_into(rows: list[dict[str, Any]]) -> int | None:
     """把滚动重算（rolling_r12_latest.json，每月 22:30 自动重算）的近 12 个月数字覆盖进策略行。
 
     覆盖 recent_12m（n/avg/win/pf/tot/mdd）与 metrics.window；窗口标签换成本次滚动窗口。
     卡片的 phases / quality / note 仍是回测研究快照（历史分段只在回测里有）。
     滚动里没有的策略（本月刚上线、还没跑过月度重算）保留快照数字并标 snapshot_fallback。
+    返回排序用的过期阈值（滚动数据源 45 天），没有滚动数据返回 None（用缺省 21 天）。
     """
     import datetime as _rdt
 
@@ -407,7 +408,7 @@ def _rolling_metrics_into(rows: list[dict[str, Any]]) -> None:
 
     got = recent_12m_rows()
     if got is None:
-        return
+        return None
     cutoff, window_label, by_sid = got
     stale = (_dt.date.today() - _rdt.date.fromisoformat(cutoff)).days > ROLLING_STALE_DAYS
     for r in rows:
@@ -426,14 +427,15 @@ def _rolling_metrics_into(rows: list[dict[str, Any]]) -> None:
         if stale:
             m.setdefault("_rolling_stale", True)
         r["rolling_cutoff"] = cutoff
+    return ROLLING_STALE_DAYS
 
 
 @router.get("/mid/strategies")
 def mid_strategies(db: Session = Depends(get_db)):
     # 默认按综合分降序（周期内排序，沉底的在后）；rank_* 字段见 services/strategy_rank.py
     rows = svc.strategies_overview("mid", db)
-    _rolling_metrics_into(rows)
-    return {"horizon": "mid", "strategies": rank_horizon_strategies(rows),
+    stale_days = _rolling_metrics_into(rows)
+    return {"horizon": "mid", "strategies": rank_horizon_strategies(rows, stale_days=stale_days),
             "rejected": svc.sue_ladder_rejected_rows() + svc.non_sue_near_dup_rejected_rows() + MID_REJECTED}
 
 
@@ -447,8 +449,8 @@ def mid_picks(strategy_id: str | None = Query(None), limit: int = Query(30, ge=1
 @router.get("/long/strategies")
 def long_strategies(db: Session = Depends(get_db)):
     rows = svc.strategies_overview("long", db)
-    _rolling_metrics_into(rows)
-    return {"horizon": "long", "strategies": rank_horizon_strategies(rows),
+    stale_days = _rolling_metrics_into(rows)
+    return {"horizon": "long", "strategies": rank_horizon_strategies(rows, stale_days=stale_days),
             "rejected": LONG_REJECTED}
 
 

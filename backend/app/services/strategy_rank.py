@@ -146,10 +146,12 @@ def _finish(items: list[dict[str, Any]], flags_of: list[list[str]], scores: dict
     return [items[i] for i in order]
 
 
-def rank_horizon_strategies(items: Iterable[dict[str, Any]], today: _dt.date | None = None) -> list[dict[str, Any]]:
+def rank_horizon_strategies(items: Iterable[dict[str, Any]], today: _dt.date | None = None,
+                            stale_days: int | None = None) -> list[dict[str, Any]]:
     """给 /api/horizons/{mid|long}/strategies 的每个策略加 rank_score / rank / rank_flags / rank_components。
     返回新列表：默认综合分降序，沉底的在后、保持传入顺序；不修改传入对象。
-    metrics._rolling_stale=True（API 层判定滚动截止日过期）时同样标 stale_data。"""
+    metrics._rolling_stale=True（API 层判定滚动截止日过期）时同样标 stale_data。
+    stale_days：过期阈值；月度滚动重算的数据源传 45（月度节奏），缺省 21。"""
     today = today or _dt.date.today()
     items = [dict(it) for it in items]
     comps: list[dict[str, Any]] = []
@@ -184,7 +186,8 @@ def rank_horizon_strategies(items: Iterable[dict[str, Any]], today: _dt.date | N
             c["n3_source"] = "N3" if n3_avg is not None else "R12"
             pos_cnt = sum(1 for v in non_n3.values() if (_num((v or {}).get("avg")) or 0) > 0)
             c["pos_ratio"] = pos_cnt / len(non_n3)
-        if m.get("_rolling_stale") or _is_stale(window_end(m.get("window")), today):
+        if m.get("_rolling_stale") or _is_stale(window_end(m.get("window")), today,
+                                                stale_days if stale_days is not None else STALE_DAYS):
             flags.append("stale_data")
         if scale != 1:
             c["note"] = f"仓位口径折算 ×{scale:g}（按每笔 1/{NOTIONAL_SLOTS[sid]} 名义 → 1/{BASE_SLOTS}）"
