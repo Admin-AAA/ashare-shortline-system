@@ -49,9 +49,11 @@ def _stats(d: pd.DataFrame, hold: int) -> dict:
         return {"n": 0.0, "win": None, "avg": None, "pf": None, "days": float(hold), "tot": 0.0, "mdd": 0.0,
                 "bench": None, "excess": None, "ex_win": None}
     pos, neg = r[r > 0].sum(), -r[r <= 0].sum()
+    # tot 与其它中线策略同口径：每笔 1/20 仓位、平仓日累加（无复利），即逐笔收益和 /20。
+    # 直接写 r.sum() 会让页面「组合收益」虚高 20 倍（228 笔 sum 902.9 实为约 45%），并污染综合分排名。
     return {"n": float(len(d)), "win": round(float((r > 0).mean() * 100), 1), "avg": round(float(r.mean()), 2),
             "pf": round(float(pos / neg), 2) if neg > 0 else None, "days": float(hold),
-            "tot": round(float(r.sum()), 1), "mdd": _mdd(d),
+            "tot": round(float(r.sum()) / 20, 1), "mdd": _mdd(d),
             "bench": round(float(d["bench"].mean()), 2), "excess": round(float((d["net"] - d["bench"]).mean()), 2),
             "ex_win": round(float(((d["net"] - d["bench"]) > 0).mean() * 100), 1)}
 
