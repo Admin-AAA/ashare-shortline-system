@@ -358,11 +358,36 @@ def standalone_metrics(db: Session = Depends(get_db)):
         if sid in WATCH_STRATEGY_IDS and row.get("status") == "positive":
             row["status"] = "watch"
         rows.append(row)
+    from app.services.rolling_r12 import ROLLING_STALE_DAYS, recent_12m_rows
     from app.services.strategy_rank import rank_short_strategies
 
+    # 排序与卡面的近 12 个月数字用滚动重算（rolling_r12_latest.json，每月 22:30 自动重算）的最新口径；
+    # recent 窗口与 method 说明仍来自快照。滚动里没有的策略保留快照数字并标 snapshot_fallback。
+    rolling_end = None
+    got = recent_12m_rows()
+    if got is not None:
+        cutoff, _label, by_sid = got
+        rolling_end = cutoff
+        for row in rows:
+            v = by_sid.get(str(row.get("strategy_id")))
+            snap = row.get("last_12m") or {}
+            # 滚动窗口里 0 笔（低频策略近 12 个月没信号）时保留快照数字排序，并标 low_activity 提示。
+            if v is None or (not v.get("n") and snap.get("n")):
+                row["snapshot_fallback"] = True
+                if v is not None and not v.get("n"):
+                    row["rolling_n_zero"] = True
+                continue
+            row["last_12m"] = {"n": v["n"], "win_rate": v["win"], "avg_return_pct": v["avg"],
+                               "pf": v["pf"], "max_drawdown_pct": v["mdd"]}
+            row["rolling_cutoff"] = cutoff
+            if v.get("verdict") in ("error", "unavailable"):
+                row["rolling_unavailable"] = v["verdict"]
     window = stored.get("window")
-    # 综合分（口径 A，仅短线周期内比较）；默认综合分降序，沉底的在后保持原序
-    ranked = rank_short_strategies(rows, (window or {}).get("end") if isinstance(window, dict) else None)
+    # 综合分（仅短线周期内比较）；默认综合分降序，沉底的在后保持原序。
+    # 过期判定按滚动截止日：月度重算节奏下超 45 天没更新才算「数据过期」。
+    stale_days = ROLLING_STALE_DAYS if rolling_end else None
+    ranked = rank_short_strategies(rows, rolling_end or ((window or {}).get("end") if isinstance(window, dict) else None),
+                                   stale_days=stale_days)
     return {
         "generated_at": _bj_offset(stored.get("generated_at")),
         "window": window,

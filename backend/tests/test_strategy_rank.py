@@ -226,10 +226,41 @@ def test_short_missing_metrics_sink_and_labels_do_not():
 def test_midterm_route_returns_ranked(monkeypatch):
     fake = [_strat("lo", avg=1.0, tot=2, mdd=-20), _strat("hi", avg=5.0, tot=30, mdd=-5)]
     monkeypatch.setattr(midterm_api.svc, "strategies_overview", lambda h, db=None: fake)
+    monkeypatch.setattr(midterm_api, "_rolling_metrics_into", lambda rows: None)
     res = midterm_api.mid_strategies(db=None)
     assert [s["id"] for s in res["strategies"]] == ["hi", "lo"]
     assert res["strategies"][0]["rank_score"] > res["strategies"][1]["rank_score"] and "rank_components" in res["strategies"][0]
     assert [s["id"] for s in midterm_api.long_strategies(db=None)["strategies"]] == ["hi", "lo"]
+
+
+def test_rolling_metrics_override_and_zero_fallback(monkeypatch):
+    """滚动口径覆盖 recent_12m；滚动窗口 0 笔但快照有数字时保留快照并标 rolling_n_zero。"""
+    rows = [
+        _strat("covered", n=999, avg=99.0),      # 会被滚动覆盖
+        _strat("zero", n=50, avg=1.0),           # 滚动 0 笔 → 保留快照
+        _strat("missing", n=40, avg=1.0),        # 滚动里没有 → 快照 + snapshot_fallback
+    ]
+    rolling = {"covered": {"n": 59, "avg": 4.61, "win": 66.1, "pf": 2.57, "tot": 14.2, "mdd": -2.5, "verdict": "positive", "open": 5},
+               "zero": {"n": 0, "avg": None, "win": None, "pf": None, "tot": None, "mdd": None, "verdict": "insufficient_sample", "open": 0}}
+    monkeypatch.setattr("app.services.rolling_r12.recent_12m_rows",
+                        lambda: ("2026-11-02", "2025-11-02~2026-11-02", rolling))
+    midterm_api._rolling_metrics_into(rows)
+    by = {r["id"]: r for r in rows}
+    assert by["covered"]["metrics"]["recent_12m"]["avg"] == 4.61
+    assert by["covered"]["metrics"]["window"] == "2025-11-02~2026-11-02"
+    assert by["covered"]["rolling_cutoff"] == "2026-11-02"
+    assert by["zero"]["metrics"]["recent_12m"]["avg"] == 1.0 and by["zero"]["rolling_n_zero"]
+    assert by["missing"]["metrics"]["recent_12m"]["n"] == 40 and by["missing"]["snapshot_fallback"]
+
+
+def test_short_rank_stale_days_override():
+    rows = [_row("a", 100, 60, 1.0, 1.5, -10, 40, 60, 1.0, 1.5, -10)]
+    # 月度滚动节奏（45 天）：截止日 40 天前不算过期
+    out = sr.rank_short_strategies(rows, (dt.date.today() - dt.timedelta(days=40)).isoformat(), stale_days=45)
+    assert out[0]["rank_flags"] == []
+    # 缺省 21 天仍判过期
+    out = sr.rank_short_strategies(rows, (dt.date.today() - dt.timedelta(days=40)).isoformat())
+    assert out[0]["rank_flags"] == ["stale_data"] and out[0]["rank_score"] is not None
 
 
 def test_standalone_metrics_endpoint_ranks_rows(tmp_path, monkeypatch):

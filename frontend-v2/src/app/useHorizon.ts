@@ -1,12 +1,12 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { Horizon } from "./nav";
 
-/** 全局周期（短/中/长）：URL ?h= 优先，其次 localStorage，默认短线。切换时同步写回两处。 */
+/** 全局周期（短/中/长）：URL ?h= 优先，其次 localStorage，默认中线。切换时同步写回两处。 */
 const KEY = "ashare.horizon";
 const valid = (v: unknown): v is Horizon => v === "short" || v === "mid" || v === "long";
 
 function initial(): Horizon {
-  if (typeof window === "undefined") return "short";
+  if (typeof window === "undefined") return "mid";
   const q = new URLSearchParams(window.location.search).get("h");
   if (valid(q)) return q;
   try {
@@ -15,7 +15,7 @@ function initial(): Horizon {
   } catch {
     /* ignore */
   }
-  return "short";
+  return "mid";
 }
 
 let current: Horizon = initial();

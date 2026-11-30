@@ -1,6 +1,7 @@
 """[中长线] 中线 / 长线策略 API。"""
 import datetime as _dt
 import threading
+from typing import Any
 
 from fastapi import Body, Depends, HTTPException, Query
 from sqlalchemy import text
@@ -393,10 +394,46 @@ def _detail(db, horizon, strategy_id, signal_date, code, before, after):
     return out
 
 
+def _rolling_metrics_into(rows: list[dict[str, Any]]) -> None:
+    """把滚动重算（rolling_r12_latest.json，每月 22:30 自动重算）的近 12 个月数字覆盖进策略行。
+
+    覆盖 recent_12m（n/avg/win/pf/tot/mdd）与 metrics.window；窗口标签换成本次滚动窗口。
+    卡片的 phases / quality / note 仍是回测研究快照（历史分段只在回测里有）。
+    滚动里没有的策略（本月刚上线、还没跑过月度重算）保留快照数字并标 snapshot_fallback。
+    """
+    import datetime as _rdt
+
+    from app.services.rolling_r12 import ROLLING_STALE_DAYS, recent_12m_rows
+
+    got = recent_12m_rows()
+    if got is None:
+        return
+    cutoff, window_label, by_sid = got
+    stale = (_dt.date.today() - _rdt.date.fromisoformat(cutoff)).days > ROLLING_STALE_DAYS
+    for r in rows:
+        v = by_sid.get(str(r.get("id")))
+        m = r.get("metrics") or {}
+        snap = m.get("recent_12m") or {}
+        # 滚动窗口里 0 笔（低频策略近 12 个月没信号）时保留快照数字排序，并标 low_activity 提示；
+        # 快照本身也没有数字（刚上线/无回测）才显示滚动 0 笔行。
+        if v is None or (not v.get("n") and snap.get("n")):
+            r["snapshot_fallback"] = True
+            if v is not None and not v.get("n"):
+                r["rolling_n_zero"] = True
+            continue
+        m["recent_12m"] = v
+        m["window"] = window_label
+        if stale:
+            m.setdefault("_rolling_stale", True)
+        r["rolling_cutoff"] = cutoff
+
+
 @router.get("/mid/strategies")
 def mid_strategies(db: Session = Depends(get_db)):
     # 默认按综合分降序（周期内排序，沉底的在后）；rank_* 字段见 services/strategy_rank.py
-    return {"horizon": "mid", "strategies": rank_horizon_strategies(svc.strategies_overview("mid", db)),
+    rows = svc.strategies_overview("mid", db)
+    _rolling_metrics_into(rows)
+    return {"horizon": "mid", "strategies": rank_horizon_strategies(rows),
             "rejected": svc.sue_ladder_rejected_rows() + svc.non_sue_near_dup_rejected_rows() + MID_REJECTED}
 
 
@@ -409,7 +446,9 @@ def mid_picks(strategy_id: str | None = Query(None), limit: int = Query(30, ge=1
 
 @router.get("/long/strategies")
 def long_strategies(db: Session = Depends(get_db)):
-    return {"horizon": "long", "strategies": rank_horizon_strategies(svc.strategies_overview("long", db)),
+    rows = svc.strategies_overview("long", db)
+    _rolling_metrics_into(rows)
+    return {"horizon": "long", "strategies": rank_horizon_strategies(rows),
             "rejected": LONG_REJECTED}
 
 

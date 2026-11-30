@@ -35,6 +35,7 @@ BACKEND_ROOT = Path(__file__).resolve().parents[2]
 OUT_ROOT = BACKEND_ROOT / "output" / "strategy_health"
 LATEST = OUT_ROOT / "rolling_r12_latest.json"
 MIN_TRADES = 30
+BASE_SLOTS = 20  # tot/mdd 组合口径的等额仓位数（与 strategy_rank 一致）
 WARMUP_DAYS = 100  # 自然日，约 70 个交易日，覆盖长线 60 日持有，让窗口开头的「已持有不重复买」与实盘一致
 # 交易时段 + 21:00 晚间补数到 21:30 出票跑完（22:15 watchdog 之后）；22:30 本任务自己的定时不在窗口内。
 BLACKOUTS = ((_dt.time(9, 15), _dt.time(15, 5)), (_dt.time(21, 0), _dt.time(22, 30)))
@@ -228,11 +229,17 @@ def _latest_trade_date(db) -> str:
     return str(db.execute(text("SELECT MAX(trade_date) FROM daily_kbars WHERE code='000001'")).scalar())
 
 
-def trade_stats(rets: list[float], open_count: int = 0) -> dict[str, Any]:
+def trade_stats(rets: list[float], open_count: int = 0, pairs: list[tuple[str, float]] | None = None,
+                k_slots: int = BASE_SLOTS) -> dict[str, Any]:
+    """rets：逐笔收益%（与 pairs 的收益一致，pairs=（平仓日, 收益%）用于组合口径的 tot/mdd）。
+
+    tot/mdd：每笔占 1/k_slots 仓位、按平仓日聚合、顺序复利近似（与 scripts/midterm/harness.metrics 同口径）；
+    研究快照里各策略的 tot/mdd 口径不一（逐日盯市 / 平仓日累加 / 峰值并发），这里统一成一种可复算的口径。
+    """
     n = len(rets)
     if not n:
         return {"n": 0, "avg": None, "median": None, "win_rate": None, "pf": None, "trim5_avg": None,
-                "open": open_count, "verdict": "insufficient_sample"}
+                "tot": None, "mdd": None, "open": open_count, "verdict": "insufficient_sample"}
     wins = [r for r in rets if r > 0]
     losses = [r for r in rets if r < 0]
     srt = sorted(rets)
@@ -240,11 +247,25 @@ def trade_stats(rets: list[float], open_count: int = 0) -> dict[str, Any]:
     core = srt[k:n - k] if n - 2 * k > 0 else srt
     avg = sum(rets) / n
     verdict = "insufficient_sample" if n < MIN_TRADES else ("positive" if avg > 0 else "negative")
+    tot = mdd = None
+    if pairs:
+        by_day: dict[str, float] = {}
+        for d, r in pairs:
+            by_day[d] = by_day.get(d, 0.0) + r / k_slots
+        eq = peak = 1.0
+        mdd = 0.0
+        for d in sorted(by_day):
+            eq *= 1 + by_day[d] / 100
+            peak = max(peak, eq)
+            mdd = min(mdd, eq / peak - 1)
+        tot = round(100 * (eq - 1), 1)
+        mdd = round(100 * mdd, 1)
     return {
         "n": n, "avg": round(avg, 2), "median": round(median(rets), 2),
         "win_rate": round(len(wins) / n * 100, 1),
         "pf": round(sum(wins) / abs(sum(losses)), 2) if wins and losses else None,
-        "trim5_avg": round(sum(core) / len(core), 2), "open": open_count, "verdict": verdict,
+        "trim5_avg": round(sum(core) / len(core), 2), "tot": tot, "mdd": mdd,
+        "open": open_count, "verdict": verdict,
     }
 
 
@@ -272,6 +293,7 @@ def midlong_window_stats(db, staging: Path, window_start: str, cutoff: str) -> d
     from app.services import midterm_service as ms
 
     rets: dict[str, list[float]] = {sid: [] for sid in ms.STRATEGIES}
+    pairs: dict[str, list[tuple[str, float]]] = {sid: [] for sid in ms.STRATEGIES}
     late: dict[str, list[float]] = {sid: [] for sid in ms.STRATEGIES}
     opened: dict[str, int] = {sid: 0 for sid in ms.STRATEGIES}
     for f in sorted(staging.glob("*.json")):
@@ -283,6 +305,7 @@ def midlong_window_stats(db, staging: Path, window_start: str, cutoff: str) -> d
             if p.get("status") == "closed" and p.get("ret") is not None:
                 if str(p.get("exit_date") or "")[:10] <= cutoff:
                     rets[sid].append(float(p["ret"]))
+                    pairs[sid].append((str(p["exit_date"])[:10], float(p["ret"])))
                 else:
                     late[sid].append(float(p["ret"]))
                     opened[sid] += 1
@@ -292,21 +315,22 @@ def midlong_window_stats(db, staging: Path, window_start: str, cutoff: str) -> d
     for sid, rr in rets.items():
         lt = late[sid]
         out[sid] = {"name": ms.STRATEGIES[sid].get("name", sid), "horizon": ms.STRATEGIES[sid].get("horizon"),
-                    "hold_days": ms._hold(sid), **trade_stats(rr, opened[sid]),
+                    "hold_days": ms._hold(sid), **trade_stats(rr, opened[sid], pairs[sid]),
                     "sold_after_cutoff": {"n": len(lt), "avg": round(sum(lt) / len(lt), 2) if lt else None}}
     return out
 
 
 def short_segment_returns(db, seg: dict[str, Any] | None, cutoff: str,
-                          expected) -> dict[str, tuple[list[float], list[float]]]:
+                          expected) -> dict[str, tuple[list[tuple[str, float]], list[tuple[str, float]]]]:
     """短线一段里各策略已成交的净收益，按卖出日分两组：(卖出日 ≤ cutoff, 截止日后才卖出)。
 
+    返回值是 (信号日, 净收益%) 对，win_rate/pf/mdd 与信号日逐日聚合都要用；只取收益时取 [1]。
     人群（去重、正式样本、回放 cohort）和每笔净收益与 outcome_service.metrics_by_strategy 完全一样，只多一道卖出日过滤。
     原来直接用 metrics_by_strategy 按信号日取：重算时已过了 cutoff 好几天，最后 1~3 个信号日在截止日后才卖出的笔
     也被算进来了（2026-11 PR #57 审查发现，中长线已在 PR #57 改掉）。没卖出日的笔不能确认在截止日前卖出，算后一组。"""
     from app.services import outcome_service as os_
 
-    out: dict[str, tuple[list[float], list[float]]] = {}
+    out: dict[str, tuple[list[tuple[str, float]], list[tuple[str, float]]]] = {}
     if seg is None:
         return out
     for rec in os_._scoped_recommendation_rows(db, seg["start"], seg["end"], sample_scope=seg["scope"]):
@@ -317,10 +341,11 @@ def short_segment_returns(db, seg: dict[str, Any] | None, cutoff: str,
             continue
         sold = str(getattr(rec, "exit_date", "") or "")[:10]
         group = 0 if sold and sold <= cutoff else 1
+        sd = str(getattr(rec, "trade_date", "") or "")[:10]
         for signal in os_._loads(rec.skill_breakdown_json, []):
             sid = str(signal.get("strategy_id") or "unknown")
             if sid in expected:
-                out.setdefault(sid, ([], []))[group].append(float(m["net_return_pct"]))
+                out.setdefault(sid, ([], []))[group].append((sd, float(m["net_return_pct"])))
     return out
 
 
@@ -390,14 +415,14 @@ def short_window_stats(db, window_start: str, cutoff: str) -> dict[str, Any]:
         r_in, r_late = short_segment_returns(db, segments["replay"], cutoff, [sid]).get(sid, ([], []))
         l_in, l_late = short_segment_returns(db, segments["live"], cutoff, [sid]).get(sid, ([], []))
         tot = r_in + l_in
-        avg = sum(tot) / len(tot) if tot else None
+        avg = sum(r for _, r in tot) / len(tot) if tot else None
         verdict = "insufficient_sample" if len(tot) < MIN_TRADES else ("positive" if (avg or 0) > 0 else "negative")
         out[sid] = {
-            "n": len(tot), "avg": round(avg, 2) if avg is not None else None, "verdict": verdict,
-            "open": len(r_late) + len(l_late),
+            **trade_stats([r for _, r in tot], len(r_late) + len(l_late), tot),
+            "verdict": verdict,
             "replay_coverage_end": b,
-            "replay_segment": _seg_summary(segments["replay"], r_in, r_late),
-            "live_segment": _seg_summary(segments["live"], l_in, l_late),
+            "replay_segment": _seg_summary(segments["replay"], [r for _, r in r_in], [r for _, r in r_late]),
+            "live_segment": _seg_summary(segments["live"], [r for _, r in l_in], [r for _, r in l_late]),
         }
     return {"strategies": out, "replay_coverage_end": boundary, "replay_coverage_end_source": boundary_source,
             "replay_coverage_end_by_strategy": per_sid}
@@ -603,3 +628,31 @@ def load_latest() -> dict[str, Any] | None:
         return json.loads(LATEST.read_text())
     except Exception:  # noqa: BLE001
         return None
+
+
+ROLLING_STALE_DAYS = 45  # 滚动重算每月第一个交易日 22:30 跑，超 45 天没更新才算「数据过期」
+
+
+def recent_12m_rows() -> tuple[str, str, dict[str, dict[str, Any]]] | None:
+    """策略页排序用的近 12 个月口径（rolling_r12_latest.json，每月 22:30 自动重算）。
+
+    返回 (cutoff, window 标签, {strategy_id: 指标行})；没有滚动结果返回 None。
+    指标行 n/avg/win_rate/pf/tot/mdd 由 trade_stats 产出，短线/中长线同构；
+    verdict=error/unavailable 的策略同样返回（n=0），由调用方决定是否退回快照。
+    """
+    d = load_latest()
+    if not d or d.get("status") != "completed":
+        return None
+    cutoff = str(d.get("cutoff") or "")
+    ws = d.get("window") or {}
+    window_label = f"{str(ws.get('signal_start') or '')[:10]}~{cutoff}"
+    rows: dict[str, dict[str, Any]] = {}
+    for sid, v in (d.get("midlong") or {}).items():
+        rows[sid] = {"n": v.get("n"), "avg": v.get("avg"), "win": v.get("win_rate"), "pf": v.get("pf"),
+                     "tot": v.get("tot"), "mdd": v.get("mdd"), "verdict": v.get("verdict"),
+                     "open": v.get("open")}
+    for sid, v in ((d.get("short") or {}).get("strategies") or {}).items():
+        rows[sid] = {"n": v.get("n"), "avg": v.get("avg"), "win": v.get("win_rate"), "pf": v.get("pf"),
+                     "tot": v.get("tot"), "mdd": v.get("mdd"), "verdict": v.get("verdict"),
+                     "open": v.get("open")}
+    return cutoff, window_label, rows

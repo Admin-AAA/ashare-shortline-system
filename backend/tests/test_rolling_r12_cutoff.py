@@ -33,6 +33,9 @@ def test_trades_sold_after_cutoff_excluded_from_verdict(monkeypatch, tmp_path):
     assert out["n"] == 30 and out["avg"] == 1.0 and out["verdict"] == "positive"
     assert out["open"] == 6  # 5 笔截止日后卖出 + 1 笔持有中
     assert out["sold_after_cutoff"] == {"n": 5, "avg": -20.0}
+    # 组合口径：30 笔各 +1%、每笔 1/20 仓位、按平仓日聚合复利 → tot≈+1.5%；两笔收益不同日的 mdd = 0
+    assert out["tot"] is not None and 1.0 < out["tot"] < 2.0
+    assert out["mdd"] == 0.0
 
 
 def test_short_trades_sold_after_cutoff_excluded_from_verdict(monkeypatch):
@@ -65,6 +68,9 @@ def test_short_trades_sold_after_cutoff_excluded_from_verdict(monkeypatch):
     net = round(net_return_after_cost(2.0), 2)
     assert out["n"] == 30 and out["avg"] == net and out["verdict"] == "positive"
     assert out["open"] == 5  # 回放 1 + 实盘 3 + 实盘没卖出日 1
+    assert out["win_rate"] == 100.0 and out["pf"] is None  # 全为正、无亏损笔
+    assert out["tot"] is not None and 2.0 < out["tot"] < 3.0  # 30 笔各 +2% net、1/20 仓位
+    assert out["mdd"] == 0.0
     assert out["replay_segment"]["n"] == 26
     assert out["replay_segment"]["sold_after_cutoff"] == {"n": 1, "avg": round(net_return_after_cost(-30.0), 2)}
     assert out["live_segment"]["n"] == 4 and out["live_segment"]["avg"] == net

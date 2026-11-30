@@ -47,7 +47,7 @@ def main() -> None:
         signal_basis: dict[str, list[float]] = {}
         for seg in (segs["replay"], segs["live"]):
             for sid, (inn, late) in rr.short_segment_returns(db, seg, cutoff, expected).items():
-                signal_basis.setdefault(sid, []).extend(inn + late)
+                signal_basis.setdefault(sid, []).extend([r for _, r in inn + late])
     finally:
         db.close()
 
