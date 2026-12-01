@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
-import { api, type HorizonMetricsResponse, type HorizonOrigin, type HorizonRunsResponse, type HorizonStats, type HorizonTrade, type HorizonTradesResponse } from "../api/client";
+import { api, type HorizonMetricsResponse, type HorizonOrigin, type HorizonRunsResponse, type HorizonStats, type HorizonTrade, type HorizonTradesResponse, type LiveClosedCoverage } from "../api/client";
 import { EmptyState, ErrorPage, PageSkeleton } from "../components/StateViews";
 import { useApi } from "../app/useApi";
+import { LIVE_REPLAY_WINDOW_CAVEAT, liveClosedCoverageCopy } from "../utils/liveClosedCoverage";
 import "../styles/horizon.css";
 import { PickDrawer, PickStatusLine } from "./HorizonExtras";
 import { OverlapPortfolioSection } from "./HorizonOverlap";
@@ -44,6 +45,12 @@ function Seg<T extends string | number | null>({ value, options, onChange }: { v
 /* ---------- 诊断 / 研究 ---------- */
 const STAT_HEAD = ["笔数", "胜率", "平均/笔", "同期大盘", "超额/笔", "中位", "盈亏比(PF)", "均盈/均亏", "最大亏损", "持有中"];
 const BENCH_HINT = "同期大盘 = 同一信号日、同持有期买全市场等权组合（扣同样的 0.27% 成本）的平均收益；超额 = 平均/笔 − 同期大盘。平均为负但超额为正，说明是市场在跌，不是选股出错。";
+function LiveClosedCoverageNote({ coverage }: { coverage?: LiveClosedCoverage | null }) {
+  const text = liveClosedCoverageCopy(coverage);
+  if (!text) return null;
+  return <p className="hz-note hz-coverage">{text}</p>;
+}
+
 function StatCells({ s }: { s: HorizonStats }) {
   return (
     <>
@@ -86,6 +93,7 @@ export function HorizonMetricsPage({ horizon }: { horizon: H }) {
         <>
           <section className="panel hz-pad">
             <div className="hz-sechead"><b>核心 KPI</b><span className="hz-muted">共 {o.total_picks} 只入选：已平仓 {o.n}、持有中 {o.holding}、待买入 {o.pending}、开盘涨停取消 {o.skipped}</span></div>
+            {origin === "live" && <LiveClosedCoverageNote coverage={m.live_closed_coverage} />}
             <div className="hz-metrics">
               <Kpi label="胜率" value={o.win_rate == null ? "—" : `${o.win_rate.toFixed(1)}%`} sub={`${o.n} 笔已平仓`} />
               <Kpi label="盈亏比（PF）" value={num(o.profit_factor)} />
@@ -99,7 +107,8 @@ export function HorizonMetricsPage({ horizon }: { horizon: H }) {
           </section>
           {origin === "all" && (
             <section className="panel hz-pad">
-              <div className="hz-sechead"><b>实盘 vs 回放</b><span className="hz-muted">回放是研究证据，实盘才是前瞻表现</span></div>
+              <div className="hz-sechead"><b>实盘 vs 回放</b><span className="hz-muted">回放是研究证据，实盘才是前瞻表现。{LIVE_REPLAY_WINDOW_CAVEAT}</span></div>
+              <LiveClosedCoverageNote coverage={m.live_closed_coverage} />
               <div className="hz-tablewrap"><table className="hz-table">
                 <thead><tr><th>来源</th>{STAT_HEAD.map((h) => <th key={h} className="r">{h}</th>)}</tr></thead>
                 <tbody>{(Object.keys(m.by_origin) as HorizonOrigin[]).filter((k) => m.by_origin[k].total_picks > 0).map((k) => (
