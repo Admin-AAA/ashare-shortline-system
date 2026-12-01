@@ -315,12 +315,20 @@ export type HorizonPortraitRealized = {
   /** 窗口内只有实盘已平仓。live.n>0 时画像条改读这份，避免把回放算进「前瞻已结算」。 */
   by_strategy_live?: HorizonStrategyStats[];
 };
+/** 诊断页实盘已平仓样本的实际覆盖。n 与 by_origin.live.n 同一批；open_count 是持有中，未计入 n。 */
+export type LiveClosedStrategyCount = { strategy_id: string; strategy_name: string; hold_days?: number | null; n: number };
+export type LiveClosedCoverage = {
+  n: number; basis?: string | null; first_signal: string | null; last_signal: string | null;
+  open_count: number; strategies: LiveClosedStrategyCount[];
+};
 export type HorizonMetricsResponse = { horizon: string; origin: string; window_days: number | null; window_start: string | null;
   date_range: { first_signal: string | null; last_signal: string | null }; overview: HorizonStats; by_origin: Record<HorizonOrigin, HorizonStats>;
   by_strategy: HorizonStrategyStats[];
   top_k: (HorizonStats & { k: number })[]; by_month: (HorizonStats & { month: string })[];
   by_overlap?: HorizonOverlapStats[]; distinct_signals?: number;
   overlap_portfolios?: HorizonOverlapPortfolios | null;
+  /** 当前信号日窗口内的实盘已平仓覆盖，与 origin 筛选无关，和 by_origin.live 同一批。 */
+  live_closed_coverage?: LiveClosedCoverage | null;
   portrait_realized_12m?: HorizonPortraitRealized };
 export type HorizonRunItem = { strategy_id: string; strategy_name: string; status: string; recorded_at?: string | null; picks: number | null; detail: string | null };
 export type HorizonRunsResponse = { horizon: string; days: { date: string; items: HorizonRunItem[] }[] };

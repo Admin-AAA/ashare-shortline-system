@@ -8,6 +8,7 @@
   stats 汇总为 bench_avg_ret / excess_avg_ret / bench_n。基准缺日时该笔不计入超额。
 - 来源：origin=replay 为历史回放重建；无 origin 且 status/ 有当天运行记录的为实盘（LIVE）；
   两者都不是的旧文件记为 legacy，单列，不混进实盘。
+- live_closed_coverage 只描述实盘已平仓的信号日起止、未计入的持有中笔数和策略构成，不改结算、不读盘中价。
 """
 from __future__ import annotations
 
@@ -186,6 +187,39 @@ def stats(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
     return out
 
 
+def live_closed_coverage(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    """实盘已平仓样本实际覆盖了哪一段，供诊断页和回放并排时标明，避免当成同一窗口。
+
+    只数 origin=live。已平仓与 stats() 相同：status=closed 且 ret 有值才进入 n、信号日和策略构成。
+    持有中（holding）只计 open_count，不进入 n，也不读取其浮动价。待买入、取消、开盘后补跑、回放都不算实盘持仓。
+    不读盘中行情，不改收益。"""
+    live = [r for r in rows if r.get("origin") == "live"]
+    closed = [r for r in live if r.get("status") == "closed" and r.get("ret") is not None]
+    signals = [str(r["signal_date"]) for r in closed if r.get("signal_date")]
+    counts: dict[str, dict[str, Any]] = {}
+    for r in closed:
+        sid = str(r.get("strategy_id") or "")
+        slot = counts.get(sid)
+        if slot is None:
+            slot = {
+                "strategy_id": sid,
+                "strategy_name": str(r.get("strategy_name") or sid or "未命名策略"),
+                "hold_days": r.get("hold_days"),
+                "n": 0,
+            }
+            counts[sid] = slot
+        slot["n"] += 1
+    strategies = sorted(counts.values(), key=lambda s: (-int(s["n"]), str(s["strategy_id"])))
+    return {
+        "n": len(closed),
+        "basis": "signal_date",
+        "first_signal": min(signals) if signals else None,
+        "last_signal": max(signals) if signals else None,
+        "open_count": sum(1 for r in live if r.get("status") == "holding"),
+        "strategies": strategies,
+    }
+
+
 def portrait_realized_12m(rows: Iterable[dict[str, Any]], horizon: str, *, today: _dt.date) -> dict[str, Any]:
     """画像条用的近 12 个月已平仓。按信号日截取，不受调用方 window_days 影响。
 
@@ -227,7 +261,8 @@ def metrics(db, horizon: str, *, origin: str = "all", window_days: int | None = 
             today: _dt.date | None = None, rows: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """诊断页：总览 KPI + 按策略 + 批内排名 Top-K + 按信号月 + 实盘/回放对照。window_days 按信号日（自然日）截取。
 
-    portrait_realized_12m 始终按信号日近 365 天另算一份，给策略画像条用，不随 window_days 缩小。"""
+    portrait_realized_12m 始终按信号日近 365 天另算一份，给策略画像条用，不随 window_days 缩小。
+    live_closed_coverage 描述同一信号日窗口里的实盘（与 by_origin.live 同一批行），不随 origin 查询参数改样本。"""
     raw_rows = list(rows) if rows is not None else trades(db, horizon)
     anchor = today or _dt.date.today()
     portrait = portrait_realized_12m(raw_rows, horizon, today=anchor)
@@ -274,6 +309,7 @@ def metrics(db, horizon: str, *, origin: str = "all", window_days: int | None = 
         "overview": stats(sel), "by_origin": by_origin, "by_strategy": by_strategy, "top_k": top_k,
         "by_month": by_month, "by_overlap": by_overlap, "distinct_signals": len(distinct),
         "overlap_portfolios": overlap_portfolios,
+        "live_closed_coverage": live_closed_coverage(all_rows),
         "portrait_realized_12m": portrait,
     }
 

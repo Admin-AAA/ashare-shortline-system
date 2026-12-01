@@ -163,6 +163,53 @@ def test_portrait_live_series_excludes_replay(tmp_path, monkeypatch):
     assert live["mid-repurchase-plan-underreact"]["n"] == 1 and live["mid-repurchase-plan-underreact"]["avg_ret"] == 1.0
 
 
+def test_live_closed_coverage_is_the_closed_live_sample_only():
+    """诊断页并排的实盘已平仓要带上实际覆盖：信号日只取已平仓实盘，持有中另计，回放/补跑/盘中浮动都不混进来。"""
+    plan = "回购预案事件（金额≥市值0.5%，持20日）"
+    rows = [
+        {"origin": "live", "status": "closed", "ret": -8.0, "signal_date": "2026-10-16", "code": "A",
+         "strategy_id": "mid-repurchase-plan", "strategy_name": plan, "hold_days": 20},
+        {"origin": "live", "status": "closed", "ret": -2.0, "signal_date": "2026-11-12", "code": "B",
+         "strategy_id": "mid-repurchase-plan", "strategy_name": plan, "hold_days": 20},
+        {"origin": "live", "status": "closed", "ret": 1.0, "signal_date": "2026-10-20", "code": "C",
+         "strategy_id": "mid-repurchase-underreact", "strategy_name": "回购预案弱反应（金额≥市值0.5%，持5日）", "hold_days": 5},
+        {"origin": "live", "status": "closed", "ret": None, "signal_date": "2026-10-01", "code": "Z",
+         "strategy_id": "mid-repurchase-plan", "strategy_name": plan, "hold_days": 20},
+        {"origin": "live", "status": "holding", "ret": 40.0, "signal_date": "2026-11-20", "code": "D", "mark_price": 99.0,
+         "strategy_id": "mid-repurchase-plan", "strategy_name": plan, "hold_days": 20},
+        {"origin": "live", "status": "pending", "signal_date": "2026-11-28", "code": "E",
+         "strategy_id": "mid-reduce-dip", "strategy_name": "大比例减持公告×公告前已跌（持20日）", "hold_days": 20},
+        {"origin": "replay", "status": "closed", "ret": 9.0, "signal_date": "2024-01-02", "code": "F",
+         "strategy_id": "mid-small-cap-weekly", "strategy_name": "小市值周度分批（小盘趋势过滤）", "hold_days": 20},
+        {"origin": "late", "status": "closed", "ret": 4.0, "signal_date": "2026-10-18", "code": "G",
+         "strategy_id": "mid-repurchase-plan", "strategy_name": plan, "hold_days": 20},
+    ]
+    m = ha.metrics(None, "mid", rows=rows)
+    c = m["live_closed_coverage"]
+    assert c["n"] == 3 == m["by_origin"]["live"]["n"]
+    assert c["open_count"] == 1 == m["by_origin"]["live"]["holding"]
+    assert c["basis"] == "signal_date"
+    assert c["first_signal"] == "2026-10-16" and c["last_signal"] == "2026-11-12"
+    assert [s["strategy_id"] for s in c["strategies"]] == ["mid-repurchase-plan", "mid-repurchase-underreact"]
+    assert [s["n"] for s in c["strategies"]] == [2, 1]
+    assert "avg_ret" not in c and "mark_price" not in c
+    # 持有中的浮动收益不进入已平仓均值
+    assert m["by_origin"]["live"]["avg_ret"] == round((-8.0 + -2.0 + 1.0) / 3, 2)
+
+    narrowed = ha.metrics(None, "mid", rows=rows, window_days=20, today=dt.date(2026, 11, 30))
+    assert narrowed["window_start"] == "2026-11-10"
+    cw = narrowed["live_closed_coverage"]
+    assert cw["n"] == 1 and cw["first_signal"] == "2026-11-12" and cw["last_signal"] == "2026-11-12"
+    assert cw["open_count"] == 1 and cw["strategies"][0]["strategy_id"] == "mid-repurchase-plan"
+    # origin 查询只改总览，不改并排用的实盘覆盖
+    replay_view = ha.metrics(None, "mid", rows=rows, origin="replay")
+    assert replay_view["overview"]["n"] == 1
+    assert replay_view["live_closed_coverage"]["n"] == 3
+
+    empty = ha.live_closed_coverage([])
+    assert empty["n"] == 0 and empty["open_count"] == 0 and empty["first_signal"] is None and empty["strategies"] == []
+
+
 def test_runs(tmp_path, monkeypatch):
     _setup(tmp_path, monkeypatch, REALIZED)
     days = ha.runs("mid")

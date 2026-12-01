@@ -492,7 +492,8 @@ def horizon_metrics(horizon: str, origin: str = _ORIGIN, window_days: int | None
                     db: Session = Depends(get_db)):
     """诊断 / 研究：总览 KPI、按策略、批内排名 Top-K、按信号月、实盘 vs 回放。
 
-    portrait_realized_12m 另给策略画像「回放已平仓」：按信号日近 365 天，不随 window_days 改变。"""
+    portrait_realized_12m 另给策略画像「回放已平仓」：按信号日近 365 天，不随 window_days 改变。
+    live_closed_coverage 给出当前信号日窗口内实盘已平仓的信号日起止、未计入的持有中笔数和策略构成。"""
     _check_horizon(horizon)
     return analytics.metrics(db, horizon, origin=origin, window_days=window_days)
 
