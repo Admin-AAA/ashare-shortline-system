@@ -2,13 +2,16 @@
 import polars as pl
 from sqlalchemy import text
 from app.db.session import SessionLocal
-SQL = """
+from app.services.share_float_ratio import HOLDER_NORM_SQL
+
+_HOLDER = HOLDER_NORM_SQL.replace("%%", "%")
+SQL = f"""
 SELECT code, float_date AS fd, MAX(ann) AS ann_max, SUM(sh) AS sh, SUM(rt) AS rt, COUNT(*) AS nh FROM (
   SELECT code, float_date, MIN(ann_date) AS ann, MAX(float_share) AS sh, MAX(float_ratio) AS rt
   FROM share_floats
   WHERE ann_date IS NOT NULL AND ann_date <> '' AND (holder_name IS NULL OR holder_name NOT LIKE 'xiaoshi:%')
     AND float_date >= '20190101' AND float_date <= '20261016' AND ann_date <= float_date
-  GROUP BY code, float_date, holder_key, float_share_key
+  GROUP BY code, float_date, {_HOLDER}, float_share_key
 ) x GROUP BY code, float_date
 """
 if __name__ == "__main__":

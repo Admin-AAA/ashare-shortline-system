@@ -2331,9 +2331,9 @@ W3 45/**64.44%**/**PF2.158**/Σ+84.6/**MDD−7.16** —— 三窗仍全部达标
 - 生产段回放（`origin=replay`，2025-10-20～2026-11-27，271 个交易日 0 失败，`output/mid-newsignal-20261127/deploy/prod_seg.py`）：出票 113 笔，已平仓 99 笔，生产 0.27% 费用下净合计 +78.7%、每笔 +0.79%、胜率 43%，每笔超额（EWALL.A）+1.39%；相对生产 picks 目录其他中线策略独有 98 笔，净合计 +90.6%、每笔超额 +1.44%。与研究逐笔对比：研究同期 103 笔，回放平仓 99 笔全部在研究名单内（差的 4 笔里 600961、300547 是同一只票前一次推荐仍在持有、被生产「已持有剔除」去掉；002309、002217 两笔原因未查），同票收益差中位 −0.2 个百分点。月度波动大：2026-09 −94%、2026-10 −153%（合计）。
 - 永久规则：
   - **(a) 解禁日历是未来日期表，数据就绪不能按 MAX(日期) 判（有排到 2035 年的长期限售）。改看信号日后 30 天内的解禁条数（平常 165～340 条，少于 30 条视为停更）。**
-  - **(b) `share_floats` 同一笔解禁会因公告日不同重复入库，合计比例前必须按（代码、解禁日、股东、解禁股数）去重。**
+  - **(b) `share_floats` 同一笔解禁会因公告日不同重复入库，也会被东财/小石各写一行（`holder_name` 带 `eastmoney:` / `xiaoshi:`，同一限售类型、同一股数、同一比例）。合计前必须按（代码、解禁日、去掉来源前缀的股东或限售类型、解禁股数）去重；两个来源只要代码、解禁日、股数和比例相同就只计一次。不同股东（无来源前缀）同一天的解禁仍然相加。**
   - **(c) 本策略收益靠少数大涨票，不能因为近期几笔亏损或胜率低单独退役；去留按 L-238 全期独有口径。**
-- 吸收位置：`backend/app/services/midterm_service.py`（`STRATEGIES["mid-unlock-dip"]`、`unlock_dip_candidates`、`generate_picks` 分支、`annotate_pick`、`NON_SUE_CULL_PROTECTED`）、`backend/app/services/strategy_data_readiness.py`（`share_float_calendar`）、`backend/scripts/midterm/unlock_dip_onboard_metrics.py`、`backend/app/services/midterm_backtest_metrics.json`、`backend/tests/test_midterm_unlock_dip.py`、`README.md`、`CLAUDE.md`。
+- 吸收位置：`backend/app/services/share_float_ratio.py`、`backend/app/services/midterm_service.py`（`STRATEGIES["mid-unlock-dip"]`、`unlock_dip_candidates`、`generate_picks` 分支、`annotate_pick`、`NON_SUE_CULL_PROTECTED`）、`backend/app/services/unlock_filter.py`、`backend/app/services/feature_builder.py`（`_sum_float_ratio`）、`backend/app/services/strategy_data_readiness.py`（`share_float_calendar`）、`backend/scripts/midterm/unlock_dip_onboard_metrics.py`、`backend/app/services/midterm_backtest_metrics.json`、`backend/tests/test_midterm_unlock_dip.py`、`backend/tests/test_share_float_ratio.py`、`README.md`、`CLAUDE.md`。
 - 相关：L-238、L-240、L-231、L-228、L-242。
 
 ## L-242 「已知的供给压力」事件只在事件前已被打下来时有超额，必须按「事件 × 前 20 日涨跌」两维评估并报同跌幅对照

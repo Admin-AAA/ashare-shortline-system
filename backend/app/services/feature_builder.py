@@ -36,12 +36,16 @@ MACD_SCORE_MAP = {
 
 
 def _sum_float_ratio(floats: list[dict[str, Any]]) -> float:
-    """窗口内解禁比例求和（占总股本 %）。
+    """窗口内解禁比例求和（占总股本 %）。同一笔只计一次。
 
     float_ratio 可能为 NULL（总股本解析不到时不写错值）。dict.get 的默认值只在键缺失时
     生效，键存在而值为 None 时仍返回 None，直接 sum 会抛 TypeError。
+    带了股东和股数的行按 share_float_ratio 去重：eastmoney: 与 xiaoshi: 前缀不算不同股东。
+    只有比例、没有股东也没有股数的行无法识别，仍逐条相加。
     """
-    return sum(float(f["float_ratio"]) for f in floats if f.get("float_ratio") is not None)
+    from app.services.share_float_ratio import sum_unique_float_ratios
+
+    return sum_unique_float_ratios(floats)
 
 
 def _margin_net_buy(md: dict[str, Any]) -> float | None:
