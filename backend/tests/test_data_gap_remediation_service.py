@@ -1492,3 +1492,14 @@ def test_minute_kbar_plan_includes_incomplete_days_not_just_missing_dates(monkey
 
     assert [item["trade_date"] for item in plan] == ["2026-06-09"]
     assert plan[0]["codes"] == ["000001", "600000"]
+
+
+def test_index_ts_codes_excludes_synthetic_series():
+    from app.services.data_gap_pure import DEFAULT_INDEX_TS_CODES
+    from app.services.data_gap_remediation_service import _index_ts_codes
+
+    class _DB:
+        def scalars(self, *_a, **_k):
+            raise AssertionError("must not scan index_daily for synthetic codes")
+
+    assert _index_ts_codes(_DB()) == list(DEFAULT_INDEX_TS_CODES)

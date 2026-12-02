@@ -468,6 +468,9 @@ def _table_stats(db: Session, memo: dict[str, tuple[int, bool]] | None = None) -
                 col = getattr(tbl, dc)
                 if tbl is StockQuote:
                     min_date, max_date = _active_stock_quote_date_bounds(db)
+                elif tbl is IndexDaily:
+                    # EWALL.A / QVIX* 会把整表 max_date 抬到最新交易日，掩盖主指数落后。
+                    min_date, max_date = _official_index_daily_date_bounds(db)
                 elif tdef.get("fast_date_bounds"):
                     # minute_kbar 行数巨大，用归一化日期避免混存格式干扰
                     min_date, max_date = _date_bounds(db, col)
@@ -630,17 +633,20 @@ def _recent_trade_day_coverage(
             continue
         col = getattr(tbl, date_col)
         try:
-            present = _present_dates(db, col, ordered_days)
-            missing = [day for day in ordered_days if day not in present]
-            incomplete_dates = (
-                _incomplete_daily_kbar_dates(db, ordered_days)
-                if tdef["key"] == "daily_kbar"
-                else _incomplete_capital_flow_dates(db, ordered_days)
-                if tdef["key"] == "capital_flow"
-                else _incomplete_minute_kbar_dates(db, ordered_days)
-                if tdef["key"] == "minute_kbar"
-                else []
-            )
+            if tdef["key"] == "index_daily":
+                present, missing, incomplete_dates = _official_index_daily_coverage(db, ordered_days)
+            else:
+                present = _present_dates(db, col, ordered_days)
+                missing = [day for day in ordered_days if day not in present]
+                incomplete_dates = (
+                    _incomplete_daily_kbar_dates(db, ordered_days)
+                    if tdef["key"] == "daily_kbar"
+                    else _incomplete_capital_flow_dates(db, ordered_days)
+                    if tdef["key"] == "capital_flow"
+                    else _incomplete_minute_kbar_dates(db, ordered_days)
+                    if tdef["key"] == "minute_kbar"
+                    else []
+                )
             tolerated_gap_dates = _realtime_tolerated_gap_dates(
                 missing_dates=missing,
                 incomplete_dates=incomplete_dates,
@@ -919,6 +925,9 @@ def _data_domain_coverage(db: Session, reference_trade_date: str | None,
             # positive_only: legacy writes stored "missing" as 0 (e.g. chip_cost_50 on days cyq_perf
             # wasn't published at 17:35); 0 must not count as present or the 21:00 repair never re-pulls.
             positive_only = bool(ddef.get("positive_only"))
+            if tbl is IndexDaily:
+                from app.services.data_gap_pure import DEFAULT_INDEX_TS_CODES
+                presence_query = presence_query.where(IndexDaily.ts_code.in_(list(DEFAULT_INDEX_TS_CODES)))
             if value_col is not None:
                 presence_query = presence_query.where(value_col.is_not(None))
                 if positive_only:
@@ -939,6 +948,9 @@ def _data_domain_coverage(db: Session, reference_trade_date: str | None,
             if hasattr(tbl, dc):
                 date_col = getattr(tbl, dc)
                 latest_query = select(date_col).where(date_col.is_not(None))
+                if tbl is IndexDaily:
+                    from app.services.data_gap_pure import DEFAULT_INDEX_TS_CODES
+                    latest_query = latest_query.where(IndexDaily.ts_code.in_(list(DEFAULT_INDEX_TS_CODES)))
                 if value_col is not None:
                     latest_query = latest_query.where(value_col.is_not(None))
                     if positive_only:
@@ -1454,6 +1466,65 @@ def _recent_daily_trade_days(db: Session, reference_trade_date: str, window: int
     if reference and reference not in normalized:
         normalized = [reference, *normalized]
     return list(reversed(normalized[:window]))
+
+
+def _official_index_ts_codes() -> tuple[str, ...]:
+    from app.services.data_gap_pure import DEFAULT_INDEX_TS_CODES
+
+    return tuple(DEFAULT_INDEX_TS_CODES)
+
+
+def _official_index_daily_date_bounds(db: Session) -> tuple[str | None, str | None]:
+    """主指数（不含 EWALL.A / QVIX*）的日期范围，供滞后判断使用。"""
+    official = list(_official_index_ts_codes())
+    min_date, max_date = db.execute(
+        select(func.min(IndexDaily.trade_date), func.max(IndexDaily.trade_date)).where(
+            IndexDaily.ts_code.in_(official),
+            IndexDaily.trade_date.is_not(None),
+        )
+    ).one()
+    return _fmt_date(min_date), _fmt_date(max_date)
+
+
+def _official_index_daily_coverage(
+    db: Session, ordered_days: list[str]
+) -> tuple[list[str], list[str], list[str]]:
+    """按 6 只官方主指数判断覆盖。
+
+    返回 (present, missing, incomplete)：
+    - present：至少有 1 只主指数有行（EWALL/QVIX 不计）
+    - missing：主指数一行都没有（即便当天有合成指数）
+    - incomplete：有部分主指数、但 6 只未齐
+    """
+    official = list(_official_index_ts_codes())
+    need = set(official)
+    if not ordered_days:
+        return [], [], []
+    target_values = sorted({variant for day in ordered_days for variant in _date_variants(day)})
+    rows = db.execute(
+        select(IndexDaily.trade_date, IndexDaily.ts_code).where(
+            IndexDaily.trade_date.in_(target_values),
+            IndexDaily.ts_code.in_(official),
+        )
+    ).all()
+    by_day: dict[str, set[str]] = {day: set() for day in ordered_days}
+    for trade_date, ts_code in rows:
+        day = _fmt_date(trade_date)
+        if day in by_day:
+            by_day[day].add(str(ts_code))
+    present: list[str] = []
+    missing: list[str] = []
+    incomplete: list[str] = []
+    for day in ordered_days:
+        have = by_day[day]
+        if have >= need:
+            present.append(day)
+        elif have:
+            present.append(day)
+            incomplete.append(day)
+        else:
+            missing.append(day)
+    return present, missing, incomplete
 
 
 def _present_dates(db: Session, col: Any, ordered_days: list[str]) -> list[str]:

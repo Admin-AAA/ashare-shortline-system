@@ -1173,7 +1173,7 @@ def _build_remediation_plan(
 
     if "index_daily" in requested_tables:
         missing_dates = _target_dates_with_closed_reference_gap(
-            (recent_tables.get("index_daily") or {}).get("missing_dates") or [],
+            _gap_dates(recent_tables.get("index_daily") or {}, include_incomplete=True),
             lag_days=lag_days,
             table_key="index_daily",
             reference_trade_date=reference_trade_date,
@@ -1566,12 +1566,13 @@ def _execute_plan_item(db: Session, item: dict[str, Any]) -> dict[str, Any]:
 
 
 def _index_ts_codes(db: Session) -> list[str]:
-    from app.services.market_benchmark import EW_TS_CODE
+    """只返回 6 只官方主指数。
 
-    rows = db.scalars(select(IndexDaily.ts_code).distinct().order_by(IndexDaily.ts_code.asc())).all()
-    # EWALL.A 是本地合成的等权基准，不是上游指数，不能拿去调 index_daily 接口。
-    existing = [str(code) for code in rows if str(code or "").strip() and str(code) != EW_TS_CODE]
-    return existing or list(DEFAULT_INDEX_TS_CODES)
+    表里还有 EWALL.A / QVIX* 等本地合成序列。把它们交给上游 index_daily
+    只会拿到空结果；也不要用「库里出现过的代码」动态扩大这份名单。
+    """
+    del db  # 签名保持兼容，代码列表不再随库表变化
+    return list(DEFAULT_INDEX_TS_CODES)
 
 
 def _chip_target_dates(

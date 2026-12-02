@@ -12,6 +12,8 @@ APIs and upstreams (all verified on akshare==1.19.1):
 * ``anns_d``         <- stock_notice_report("全部", day) (whole market per day, <= 7 days)
 * ``trade_cal``      <- tool_trade_date_hist_sina (all SSE open days; days in range up to the
   last listed date get is_open 0/1); then baostock query_trade_dates (baostock_backup)
+* ``index_daily``    <- 东财指数日 K（push2his kline）；再由 baostock query_history_k_data_plus 兜底。
+  用于主源 teajoin 对已知指数返回 valid_empty 时仍能补到 6 只官方指数。
 * ``pledge_stat``    <- stock_gpzy_pledge_ratio_em (中登 weekly, whole market per date;
   history back to 2018 available)
 * ``repurchase``     <- 东财数据中心 RPTA_WEB_GETHGLIST_NEW（akshare stock_repurchase_em 同一张报表，
@@ -36,7 +38,7 @@ PROVIDER_NAME = "akshare"
 CONFIG_KEY = (PROVIDER_NAME, "tushare_provider")
 # 「数据源管理」里灾备那一列的数据项键：这个网关服务整族 tushare.<api>，开关按列生效。
 BACKUP_ITEM_KEY = "tushare.backup"
-AKSHARE_BACKUP_APIS: frozenset[str] = frozenset({"margin_detail", "stk_surv", "anns_d", "pledge_stat", "trade_cal"})
+AKSHARE_BACKUP_APIS: frozenset[str] = frozenset({"margin_detail", "stk_surv", "anns_d", "pledge_stat", "trade_cal", "index_daily"})
 # Served by this provider but never as an automatic fallback (see module doc).
 EXPLICIT_BACKUP_APIS: frozenset[str] = frozenset({"repurchase"})
 MAX_REPURCHASE_WINDOW_DAYS = 62
@@ -388,6 +390,14 @@ class AkshareProvider:
             return []
         return calendar_rows(opens, start, min(end, max(opens)), params, "akshare_sina")
 
+    def _index_daily(self, params: Mapping[str, Any]) -> list[dict[str, Any]]:
+        ts_code = str(params.get("ts_code") or "").strip().upper()
+        if not ts_code or "," in ts_code:
+            # 主路径总是按单只指数查询；多代码或空代码不在备源范围，避免误拉全市场。
+            return []
+        start, end = _range(params, "trade_date")
+        return fetch_index_daily_eastmoney(ts_code, start, end)
+
     def _pledge_stat(self, params: Mapping[str, Any]) -> list[dict[str, Any]]:
         # 中登 data is weekly (Fridays).  end_date given: that date, else the last 3 Fridays <= it;
         # no end_date (per-stock "latest"): last 3 Fridays from today.  Whole market cached per date.
@@ -409,15 +419,75 @@ class AkshareProvider:
         return []
 
 
+def _index_secid(ts_code: str) -> str:
+    """000001.SH -> 1.000001; 399006.SZ -> 0.399006. 不能复用股票 _secid（上证指数以 000 开头）。"""
+    raw = str(ts_code or "").strip().upper()
+    code, _, mkt = raw.partition(".")
+    if not code or mkt not in {"SH", "SZ"}:
+        raise DataSourceError(ErrorKind.INVALID_REQUEST, f"index_daily backup needs ts_code like 000001.SH, got {ts_code!r}",
+                              provider=PROVIDER_NAME)
+    return f"{'1' if mkt == 'SH' else '0'}.{code}"
+
+
+def map_index_daily(ts_code: str, start: str, end: str, lines: list[str]) -> list[dict[str, Any]]:
+    """东财 kline 字段: date,open,close,high,low,volume,amount,...,pct_chg,..."""
+    out: list[dict[str, Any]] = []
+    for line in lines:
+        p = str(line).split(",")
+        if len(p) < 7:
+            continue
+        day = _compact(p[0])
+        if not day or day < start or day > end:
+            continue
+        pct = _num(p[8]) if len(p) > 8 else None
+        out.append({
+            "ts_code": ts_code,
+            "trade_date": day,
+            "open": _num(p[1]),
+            "close": _num(p[2]),
+            "high": _num(p[3]),
+            "low": _num(p[4]),
+            "vol": _num(p[5]),
+            "volume": _num(p[5]),
+            "amount": _num(p[6]),
+            "pct_chg": pct,
+            "source": "eastmoney_index",
+        })
+    return out
+
+
+def fetch_index_daily_eastmoney(ts_code: str, start: str, end: str) -> list[dict[str, Any]]:
+    from app.services.datasource.eastmoney import _get
+
+    secid = _index_secid(ts_code)
+    payload = _get(
+        "https://push2his.eastmoney.com/api/qt/stock/kline/get",
+        {
+            "secid": secid,
+            "klt": 101,
+            "fqt": 0,
+            "beg": start,
+            "end": end,
+            "fields1": "f1,f2,f3,f4,f5,f6",
+            "fields2": "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61",
+        },
+    )
+    lines = ((payload.get("data") or {}).get("klines") or []) if isinstance(payload, dict) else []
+    return map_index_daily(ts_code, start, end, [str(x) for x in lines])
+
+
 _GATEWAY: DatasetGateway | None = None
 
 
 def backup_gateway() -> DatasetGateway:
     global _GATEWAY
     if _GATEWAY is None:
-        from app.services.datasource.baostock_backup import BaostockTradeCalProvider
+        from app.services.datasource.baostock_backup import BaostockIndexDailyProvider, BaostockTradeCalProvider
 
-        _GATEWAY = DatasetGateway([AkshareProvider(), BaostockTradeCalProvider()], item_key=BACKUP_ITEM_KEY)
+        _GATEWAY = DatasetGateway(
+            [AkshareProvider(), BaostockTradeCalProvider(), BaostockIndexDailyProvider()],
+            item_key=BACKUP_ITEM_KEY,
+        )
     return _GATEWAY
 
 

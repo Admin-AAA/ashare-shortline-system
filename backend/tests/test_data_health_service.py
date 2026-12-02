@@ -339,6 +339,9 @@ def test_recent_trade_day_coverage_does_not_tolerate_closed_reference_day_gap():
     with patch(
         "app.services.data_health_service._incomplete_daily_kbar_dates",
         return_value=["2026-05-27"],
+    ), patch(
+        "app.services.data_health_service._official_index_daily_coverage",
+        return_value=(trade_days, [], []),
     ):
         result = _recent_trade_day_coverage(db, "2026-05-27", window=5)
 
@@ -517,3 +520,36 @@ def test_diagnose_all_force_refresh_bypasses_fresh_cache(monkeypatch):
     assert data_health_service.diagnose_all(MagicMock(), force_refresh=True)["score"] == 42
     assert calls == [1]
     data_health_service.clear_data_health_cache()
+
+
+def test_index_daily_coverage_ignores_ewall_and_qvix_and_flags_incomplete():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[IndexDaily.__table__, DailyKbar.__table__])
+    db = sessionmaker(bind=engine)()
+    try:
+        official = ["000001.SH", "000300.SH", "000905.SH", "000852.SH", "399001.SZ", "399006.SZ"]
+        for day in ["2026-11-26", "2026-11-27"]:
+            db.add(DailyKbar(code="000001", trade_date=day, open=1, high=1, low=1, close=1))
+            for code in official:
+                db.add(IndexDaily(ts_code=code, trade_date=day, close=1))
+        # 11-30 / 12-01 / 12-02 只有合成序列
+        for day in ["2026-11-30", "2026-12-01", "2026-12-02"]:
+            db.add(DailyKbar(code="000001", trade_date=day, open=1, high=1, low=1, close=1))
+            db.add(IndexDaily(ts_code="EWALL.A", trade_date=day, close=1))
+            db.add(IndexDaily(ts_code="QVIX50.SH", trade_date=day, close=1))
+            db.add(IndexDaily(ts_code="QVIX300.SH", trade_date=day, close=1))
+        # 部分主指数（不完整）
+        db.add(IndexDaily(ts_code="000001.SH", trade_date="2026-12-01", close=1))
+        db.commit()
+
+        stats = _table_stats(db)
+        coverage = _recent_trade_day_coverage(db, "2026-12-02", window=5)
+        index = coverage["tables"]["index_daily"]
+
+        # 官方主指数最晚一行是 12-01 的部分覆盖；12-02 只有 EWALL/QVIX，不能抬高 max_date。
+        assert stats["index_daily"]["max_date"] == "2026-12-01"
+        assert index["present_dates"] == ["2026-11-26", "2026-11-27", "2026-12-01"]
+        assert index["missing_dates"] == ["2026-11-30", "2026-12-02"]
+        assert index["incomplete_dates"] == ["2026-12-01"]
+    finally:
+        db.close()

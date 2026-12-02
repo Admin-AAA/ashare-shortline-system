@@ -163,11 +163,44 @@ def _day_rows(db: Session, table: str, day: str) -> int:
         return 0
 
 
+def _index_daily_official_missing(db: Session, day: str) -> bool:
+    """主指数（6 只官方代码）在当日是否缺行。查询失败时回退到行数下限，避免自愈崩溃。"""
+    from app.services.data_gap_pure import DEFAULT_INDEX_TS_CODES
+
+    official = list(DEFAULT_INDEX_TS_CODES)
+    try:
+        n = int(db.execute(
+            text(
+                "SELECT COUNT(DISTINCT ts_code) FROM index_daily "
+                "WHERE trade_date IN (:d, :dc) AND ts_code IN ("
+                + ",".join(f":c{i}" for i in range(len(official)))
+                + ")"
+            ),
+            {"d": day, "dc": day.replace("-", ""),
+             **{f"c{i}": code for i, code in enumerate(official)}},
+        ).scalar() or 0)
+        return n < len(official)
+    except Exception as exc:  # noqa: BLE001
+        _safe_rollback(db)
+        logger.debug("self_heal: index_daily official coverage %s failed: %r", day, exc)
+        raise
+
+
 def scan_gaps(db: Session, trade_days: list[str]) -> dict[str, list[str]]:
     """逐交易日扫描核心表整日缺失。"""
     gaps: dict[str, list[str]] = {}
     for day in trade_days:
-        missing = [t for t, floor in _CORE_DAILY_TABLES if _day_rows(db, t, day) < floor]
+        missing: list[str] = []
+        for t, floor in _CORE_DAILY_TABLES:
+            if t == "index_daily":
+                try:
+                    if _index_daily_official_missing(db, day):
+                        missing.append(t)
+                    continue
+                except Exception as exc:  # noqa: BLE001 - 测试夹具/探测失败时回退行数下限
+                    logger.debug("self_heal: official index check failed, fallback to row floor: %r", exc)
+            if _day_rows(db, t, day) < floor:
+                missing.append(t)
         if missing:
             gaps[day] = missing
     return gaps

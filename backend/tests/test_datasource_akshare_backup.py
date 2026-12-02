@@ -161,3 +161,33 @@ def test_stk_surv_backup_with_only_a_few_rows_is_not_success(_iso):
     # 带 ts_code 的逐股请求少量行是正常的
     one = ab.AkshareProvider().fetch("tushare.stk_surv", {"params": {**params["params"], "ts_code": "600001.SH"}})
     assert [r["ts_code"] for r in one] == ["600001.SH"]
+
+
+def test_index_secid_and_mapping():
+    assert ab._index_secid("000001.SH") == "1.000001"
+    assert ab._index_secid("399006.SZ") == "0.399006"
+    rows = ab.map_index_daily(
+        "000001.SH", "20261130", "20261202",
+        ["2026-11-30,10,11,12,9,100,200,1,2.5,0.2,0",
+         "2026-12-01,11,12,13,10,110,210,1,-1.0,-0.1,0",
+         "2026-12-03,99,99,99,99,1,1,1,1,1,0"],
+    )
+    assert [r["trade_date"] for r in rows] == ["20261130", "20261201"]
+    assert rows[0]["close"] == 11 and rows[0]["pct_chg"] == 2.5
+    assert rows[0]["source"] == "eastmoney_index"
+
+
+def test_session_index_daily_falls_back_when_tushare_empty(monkeypatch):
+    ab._GATEWAY = None
+    rows = [{
+        "ts_code": "000001.SH", "trade_date": "20261130", "open": 1, "close": 2,
+        "high": 3, "low": 0.5, "vol": 10, "volume": 10, "pct_chg": 1.5,
+        "source": "eastmoney_index",
+    }]
+    monkeypatch.setattr(ab, "fetch_index_daily_eastmoney", lambda *a, **k: rows)
+    empty = {"code": 0, "data": {"fields": ["ts_code", "trade_date", "close"], "items": []}}
+    df = tc._TushareSession(_Router(envelope=empty)).index_daily(
+        ts_code="000001.SH", start_date="20261130", end_date="20261130",
+    )
+    assert list(df["close"]) == [2]
+    assert list(df["source"]) == ["eastmoney_index"]
