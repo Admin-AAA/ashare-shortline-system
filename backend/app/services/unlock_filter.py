@@ -1,31 +1,39 @@
-"""§99 限售解禁回避：未来 N 个交易日内解禁占总股本 %（share_floats，quantdata 行，严格 PIT）。
+"""§99 限售解禁回避：未来 N 个交易日内解禁占总股本 %（share_floats，严格 PIT）。
 
 口径（scripts/midterm/lt_research17.py / scripts/research_unlock_entry_filter.py 共用）：
-  - 只用 quantdata 行（ann_date 非空、holder_name 不以 'xiaoshi:' 开头；xiaoshi 日历行口径不同且与其重叠）；
-  - 同一笔 (code, float_date, holder, round(float_share)) 在多个公告里出现时取最早 ann_date、去重；
+  - 只用有公告日的行。小石日历行（holder_name 以 'xiaoshi:' 开头）仍排除：该源已退役，
+    早期比例曾按流通股本而不是总股本，和股东明细重叠。东财日历行若带公告日则保留。
+  - 同一笔按 share_float_ratio 去重：去掉 eastmoney:/xiaoshi: 前缀后，股东（或限售类型）
+    与解禁股数相同只留一次；两个来源的日历行只要股数和比例相同也只留一次。取最早公告日。
   - 窗口：float_date ∈ (T, T 之后第 N 个交易日]；PIT：只计 ann_date ≤ T 的行；
-  - float_ratio 为占总股本 %，按 (code, float_date) 求和。
+  - float_ratio 为占总股本 %。不同股东仍相加；公告日不同的股东分开，避免把尚未公告的份额提前算进 PIT。
 """
 from __future__ import annotations
 
 import datetime as _dt
-from collections import defaultdict
 from typing import Any, Iterable
 
 from sqlalchemy import bindparam, text
 
+from app.services.share_float_ratio import HOLDER_NORM_SQL, VENDOR_FLAG_SQL, aggregate_deduped_events
+
 # (float_date, ann_date, ratio%)，均为 YYYYMMDD 字符串
 Events = dict[str, list[tuple[str, str, float]]]
 
-_SQL = """
-SELECT code, float_date, ann, SUM(r) AS r FROM (
-  SELECT code, float_date, MIN(ann_date) AS ann, MAX(float_ratio) AS r
+_SQL = f"""
+SELECT code, float_date, holder_norm, is_vendor, float_share_key, ann, r FROM (
+  SELECT code, float_date,
+    {HOLDER_NORM_SQL} AS holder_norm,
+    {VENDOR_FLAG_SQL} AS is_vendor,
+    float_share_key,
+    MIN(ann_date) AS ann,
+    MAX(float_ratio) AS r
   FROM share_floats
   WHERE ann_date IS NOT NULL AND ann_date <> ''
     AND (holder_name IS NULL OR holder_name NOT LIKE 'xiaoshi:%%')
-    AND float_date > :fd0 AND float_date <= :fd1 {codes}
-  GROUP BY code, float_date, holder_key, float_share_key
-) x GROUP BY code, float_date, ann
+    AND float_date > :fd0 AND float_date <= :fd1 {{codes}}
+  GROUP BY 1, 2, 3, 4, 5
+) d
 """
 
 
@@ -44,10 +52,11 @@ def load_events(db, fd_from: str, fd_to: str, codes: Iterable[str] | None = None
     if codes is not None:
         q = q.bindparams(bindparam("codes", expanding=True))
         params["codes"] = codes
-    out: Events = defaultdict(list)
-    for code, fd, ann, r in db.execute(q, params):
-        out[str(code)].append((str(fd), str(ann), float(r or 0.0)))
-    return dict(out)
+    rows = []
+    for code, fd, holder_norm, is_vendor, shares, ann, ratio in db.execute(q, params):
+        holder = f"eastmoney:{holder_norm or ''}" if int(is_vendor or 0) else holder_norm
+        rows.append((code, fd, holder, shares, ratio, ann))
+    return aggregate_deduped_events(rows)
 
 
 def ratio_between(events: Events, code: str, t: str, end: str, pit: bool = True) -> float:

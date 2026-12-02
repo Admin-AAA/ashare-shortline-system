@@ -45,7 +45,10 @@ class FakeDB:
 
 @pytest.fixture
 def patched(monkeypatch):
-    r20 = {"600001": -0.20, "600002": -0.15, "300003": -0.05, "600004": -0.30, "600005": -0.25, "600006": -0.40}
+    r20 = {
+        "600001": -0.20, "600002": -0.15, "300003": -0.05, "600004": -0.30,
+        "600005": -0.25, "600006": -0.40, "301310": -0.1073, "600010": -0.20,
+    }
     monkeypatch.setattr(ms, "_liq_ok", lambda db, as_of, dates, codes: {c: {} for c in codes if c != "600005"})
     monkeypatch.setattr(mi, "_r20", lambda db, as_of, dates, codes: {c: r20[c] for c in codes if c in r20})
 
@@ -69,6 +72,39 @@ def test_candidates_window_dedupe_thresholds_and_order(patched):
     assert [p["code"] for p in out] == ["600002", "600001"]
     assert out[0]["float_date"] == "2026-11-14" and out[0]["score"] == out[0]["float_ratio"] == 12.0
     assert out[1]["float_ratio"] == 6.0 and out[1]["r20"] == -0.20 and out[1]["name"] == "名600001"
+
+
+def test_dual_source_same_unlock_counts_once(patched):
+    """301310 在 2026-12-02：同一笔 48.6947% / 93418900 股被 eastmoney: 与 xiaoshi: 各写一行。
+
+    按原始股东名去重会加总成 97.3894%（页面四舍五入为 97.39%）。不同股东同一天仍要相加。
+    """
+    as_of = "2026-12-02"
+    dates = [as_of, "2026-12-01"] + [f"2024-{(i % 12) + 1:02d}-{(i % 28) + 1:02d}" for i in range(249)]
+
+    class DB(FakeDB):
+        def execute(self, stmt, params=None):
+            if "DISTINCT trade_date" in str(stmt):
+                return _Res([(d,) for d in dates])
+            return super().execute(stmt, params)
+
+    floats = [
+        ("301310", "20261202", "eastmoney:追加承诺限售股份上市流通", 93_418_900, 48.6947),
+        ("301310", "20261202", "xiaoshi:追加承诺限售股份上市流通", 93_418_900, 48.6947),
+        ("600010", "20261202", "股东甲", 5_000_000, 4.0),
+        ("600010", "20261202", "股东甲", 5_000_000, 4.0),  # 同一股东再次公告，不重复计
+        ("600010", "20261202", "股东乙", 3_000_000, 3.5),
+    ]
+    out = ms.unlock_dip_candidates(DB(floats), as_of, 5.0, -0.10, set())
+    assert [p["code"] for p in out] == ["301310", "600010"]
+    assert out[0]["float_ratio"] == pytest.approx(48.6947)
+    assert out[0]["float_ratio"] < 50
+    assert out[0]["float_date"] == "2026-12-02"
+    assert out[0]["r20"] == pytest.approx(-0.1073)
+    assert out[1]["float_ratio"] == pytest.approx(7.5)
+    reason = ms.annotate_pick("mid-unlock-dip", out[0])["selection_reason"]
+    assert "48.69%" in reason
+    assert "97.39" not in reason
 
 
 def test_candidates_no_data_when_calendar_short(patched):

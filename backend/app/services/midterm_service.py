@@ -1677,10 +1677,13 @@ def unlock_dip_candidates(db, as_of: str, min_float_ratio: float, max_r20: float
                           held: set[str]) -> list[dict[str, Any]] | None:
     """L-241 mid-unlock-dip：解禁日落在 (上一交易日, as_of] 的票，同一解禁日全部股东合计 float_ratio（占总股本 %）
     ≥ min_float_ratio，且 as_of 收盘前 20 日复权涨幅 r20 ≤ max_r20；流动性口径同 _liq_ok，另剔除北交所。
-    share_floats 同一笔解禁可能因公告日不同重复入库，按 (代码, 解禁日, 股东, 解禁股数) 去重后再合计；
-    窗口里有多个解禁日（周末/节假日）时取比例最大的一天。按比例降序、代码升序。交易日不足返回 None。
+    share_floats 同一笔解禁会因公告日不同、或东财/小石各写一行（holder_name 带来源前缀）重复入库。
+    合计前按 share_float_ratio 去重：去掉前缀后的股东或限售类型，加上解禁股数；两个来源股数和比例都相同
+    的日历行只计一次。不同股东仍相加。窗口里有多个解禁日（周末/节假日）时取比例最大的一天。
+    按比例降序、代码升序。交易日不足返回 None。
     可见性：解禁日历通常提前约 12 个交易日入库（2026-10-18 起逐日核对，≥5% 事件全部在解禁日 21:30 前入库）。"""
     from app.services.midterm_incentive import _r20
+    from app.services.share_float_ratio import sum_unique_float_ratios
     dates = [r[0] for r in db.execute(text(
         "SELECT DISTINCT trade_date FROM daily_kbars WHERE code='000001' AND trade_date<=:d "
         "ORDER BY trade_date DESC LIMIT 251"), {"d": as_of})]
@@ -1690,17 +1693,13 @@ def unlock_dip_candidates(db, as_of: str, min_float_ratio: float, max_r20: float
     rows = db.execute(text(
         "SELECT code, float_date, holder_name, float_share, float_ratio FROM share_floats "
         "WHERE float_date>:lo AND float_date<=:hi AND float_ratio IS NOT NULL"), {"lo": lo, "hi": hi}).all()
-    seen: set[tuple] = set()
-    per_day: dict[tuple[str, str], float] = {}
+    per_day_rows: dict[tuple[str, str], list[tuple]] = {}
     for code, fd, holder, fs, ratio in rows:
         code = str(code)
         if code.startswith(("4", "8", "9")) or code in held:
             continue
-        k = (code, fd, holder, None if fs is None else round(float(fs)))
-        if k in seen:
-            continue
-        seen.add(k)
-        per_day[(code, fd)] = per_day.get((code, fd), 0.0) + float(ratio)
+        per_day_rows.setdefault((code, str(fd)), []).append((code, fd, holder, fs, ratio))
+    per_day = {key: sum_unique_float_ratios(items) for key, items in per_day_rows.items()}
     best: dict[str, tuple[float, str]] = {}
     for (code, fd), r in per_day.items():
         if r >= min_float_ratio and (code not in best or r > best[code][0]):
