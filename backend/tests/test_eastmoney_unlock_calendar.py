@@ -38,4 +38,5 @@ def test_sync_eastmoney_alt_refreshes_unlock_calendar_without_flag(db, monkeypat
     assert first["margin_skipped"] == "flag eastmoney.alt off" and not first["errors"]
     again = em.sync_eastmoney_alt(db, "20261130")
     assert again["float_inserted"] == 0
-    assert em.upcoming_floats_from_calendar(db, ["600009"], "2026-11-30", as_of="2026-11-30")["600009"][0]["float_date"] == "2026-12-15"
+    # 同步写入行的 created_at 是真实当前时间；as_of 必须晚于它，否则 PIT 过滤读不到（PIT 过滤本身由上一个用例覆盖）。
+    assert em.upcoming_floats_from_calendar(db, ["600009"], "2026-11-30", as_of="2030-01-01")["600009"][0]["float_date"] == "2026-12-15"
