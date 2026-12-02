@@ -194,15 +194,18 @@ def test_disable_switch(monkeypatch):
     assert not p.supports("quote.realtime", {})
 
 
-def test_chain_position_is_after_tencent_before_rt_min():
+def test_chain_position_is_after_tencent_before_rt_min(monkeypatch):
+    from app.services.datasource import ifind
     from app.services.datasource import quote_realtime as qr
 
+    # 强制 iFinD 入链，断言不随本机是否配 token 漂移；只组装 provider，不发请求。
+    monkeypatch.setattr(ifind, "enabled", lambda: True)
     qr._GATEWAY = None
     names = [p.name for p in qr.gateway()._providers]
     # 小石快照 2026-11-15 退役，链末不再有它
-    # 同花顺实时（ths_realtime）2026-11-15 接入，紧跟 rt_k 之后做冗余，见 tests/test_ths_p0_20261115.py
+    # 同花顺实时（ths_realtime）紧跟 rt_k 之后；iFinD 实时行情接在通达信之后
     assert names == [
-        "tushare_rt_k", "ths_realtime", "sina_realtime", "tdx_quote", "tencent_qt",
+        "tushare_rt_k", "ths_realtime", "sina_realtime", "tdx_quote", "ifind_quote", "tencent_qt",
         "akshare_snapshot", "tushare_rt_min",
     ]
     qr._GATEWAY = None

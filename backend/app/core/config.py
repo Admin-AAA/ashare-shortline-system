@@ -98,6 +98,13 @@ class Settings(BaseSettings):
     # 约束到明确数值，并能在 /api/data-sources/limits 里看到窗口用量。
     ths_rate_limit_per_minute: int = 0
     ths_timeout_seconds: float = 5.0            # 单次调用超时；超过按 TIMEOUT 交给网关熔断
+    # 同花顺 iFinD HTTP API（quote.realtime 的 real_time_quotation、bar.minute 的 high_frequency，
+    # 见 datasource/ifind.py）。鉴权：refresh_token 换 access_token，进程内缓存 6 天。
+    ifind_enabled: bool = True                  # ASHARE_IFIND_ENABLED=false 整体关闭
+    ifind_refresh_token: str = Field(default="", repr=False)  # ASHARE_IFIND_REFRESH_TOKEN
+    ifind_base_url: str = "https://quantapi.51ifind.com/api/v1"
+    ifind_rate_limit_per_minute: int = 300      # 免费版单函数 QPS 10；按 5 次/秒留余量
+    ifind_timeout_seconds: float = 20.0
     tushare_teajoin_intraday_yield: bool = False
     tushare_teajoin_intraday_read_timeout_seconds: float = 15.0
     # * promax 额度专留实时行情（rt_k/rt_min）：其余接口的链路里只要还有别的上游，就不把 promax 放进去；

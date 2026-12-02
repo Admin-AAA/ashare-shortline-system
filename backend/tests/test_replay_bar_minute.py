@@ -53,6 +53,10 @@ def stub(monkeypatch):
     monkeypatch.setattr(tc, "_attach_pre_close", lambda rows: [dict(r, pre_close=1.23) for r in rows])
     monkeypatch.setattr(tc, "date", _D)
     monkeypatch.setattr(gw, "_db_disabled_keys", lambda: set())
+    # iFinD 分钟源会真连上游；本测试固定对照既有三个 stub 源，按配置关掉它。
+    from app.services.datasource import ifind
+
+    monkeypatch.setattr(ifind, "enabled", lambda: False)
     monkeypatch.setattr(bar_minute, "_GATEWAY", None)
     return state
 

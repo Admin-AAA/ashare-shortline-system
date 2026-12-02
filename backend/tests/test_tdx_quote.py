@@ -285,15 +285,19 @@ def test_parse_hosts():
     assert ei.value.kind is ErrorKind.CONFIGURATION
 
 
-def test_chain_is_after_sina_before_tencent():
+def test_chain_is_after_sina_before_tencent(monkeypatch):
     from app.core.config import get_settings
+    from app.services.datasource import ifind
     from app.services.datasource.topology import LABELS
 
+    # 强制 iFinD 入链，断言不随本机是否配 token 漂移；只组装 provider，不发请求。
+    monkeypatch.setattr(ifind, "enabled", lambda: True)
+    monkeypatch.setattr(qr, "_GATEWAY", None)
     names = [p.name for p in qr.gateway()._providers]
     # 小石快照 2026-11-15 退役，链末不再有它
-    # ths 实时行情 2026-11-15 接入，紧跟 rt_k 之后做冗余
+    # ths 实时行情 2026-11-15 接入，紧跟 rt_k 之后做冗余；iFinD 实时行情接在通达信之后
     assert names == [
-        "tushare_rt_k", "ths_realtime", "sina_realtime", "tdx_quote", "tencent_qt",
+        "tushare_rt_k", "ths_realtime", "sina_realtime", "tdx_quote", "ifind_quote", "tencent_qt",
         "akshare_snapshot", "tushare_rt_min",
     ]
     provider = next(p for p in qr.gateway()._providers if p.name == "tdx_quote")

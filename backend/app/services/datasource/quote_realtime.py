@@ -222,6 +222,12 @@ def _akshare():
     return AkshareSnapshotProvider()  # 全市场快照（新浪翻页），ASHARE_QUOTE_AKSHARE_ENABLED=false 关闭
 
 
+def _ifind():
+    from app.services.datasource import ifind
+
+    return ifind.quote_provider()  # 同花顺 iFinD 实时行情；ASHARE_IFIND_ENABLED=false 或未配 token 时不入链
+
+
 _GATEWAY: DatasetGateway | None = None
 
 
@@ -230,7 +236,10 @@ def gateway() -> DatasetGateway:
     if _GATEWAY is None:
         from app.services.datasource import retired as _retired
 
-        providers = [RtkProvider(), _ths(), _sina(), _tdx(), _tencent(), _akshare(), RtMinProvider(), XiaoshiSnapshotProvider()]
+        providers = [
+            RtkProvider(), _ths(), _sina(), _tdx(), _ifind(), _tencent(), _akshare(),
+            RtMinProvider(), XiaoshiSnapshotProvider(),
+        ]
         # 退役源（小石端点不可达）不进链；类保留，恢复订阅时去掉过滤即可复活。
         _GATEWAY = DatasetGateway([p for p in providers if p is not None and not _retired.provider_retired(p.name)])
     return _GATEWAY

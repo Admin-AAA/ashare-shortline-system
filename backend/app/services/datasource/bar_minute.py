@@ -87,6 +87,12 @@ def _web_backups() -> list:
     return [SinaKlineProvider(), TencentMinuteProvider()]
 
 
+def _ifind():
+    from app.services.datasource import ifind
+
+    return ifind.minute_provider()  # 同花顺 iFinD 分钟 K 线；ASHARE_IFIND_ENABLED=false 或未配 token 时不入链
+
+
 _GATEWAY: DatasetGateway | None = None
 
 
@@ -97,11 +103,12 @@ def gateway() -> DatasetGateway:
 
         providers = [
             XiaoshiMinuteProvider(), BaostockMinuteProvider(), TushareStkMinsProvider(),
+            _ifind(),
             *_web_backups(),  # flags bar.minute.sina / bar.minute.tencent (default off)
         ]
         # 退役源不进链：小石端点不可达时它是链首，每次空耗 6~16 秒，8 线程并发补数会撞
         # 网关 120s deadline 成批放弃（L-200）。类保留，恢复订阅时删掉这行过滤即可复活。
-        _GATEWAY = DatasetGateway([p for p in providers if not _retired.provider_retired(p.name)])
+        _GATEWAY = DatasetGateway([p for p in providers if p is not None and not _retired.provider_retired(p.name)])
     return _GATEWAY
 
 
