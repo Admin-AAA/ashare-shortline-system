@@ -312,6 +312,9 @@ def _fetch_kline(
     # Step 4: bar.daily via gateway when cut over; parquet cache/adjustment/readiness untouched.
     if _retired.is_retired(source):
         raise MarketDataError(f"日线源已退役: {source}（{_retired.retired_note(source)}）")
+    if source == "zzshare":
+        return gw_call("bar.daily", "zzshare_kline", _fetch_zzshare_kline, quote, settings,
+                       start_date=start_date, end_date=end_date)
     return gw_call("bar.daily", "tushare_kline", _fetch_tushare_kline, quote, settings, start_date=start_date, end_date=end_date)
 
 
@@ -946,6 +949,25 @@ def _fetch_tushare_kline(
     return bars
 
 
+def _fetch_zzshare_kline(
+    quote: dict[str, Any],
+    settings: Any,
+    start_date: str | None = None,
+    end_date: str | None = None,
+) -> list[dict[str, Any]]:
+    from app.services.datasource import zzshare
+
+    sd = start_date or (date.today() - timedelta(days=settings.market_kline_days * 3)).strftime("%Y%m%d")
+    ed = end_date or date.today().strftime("%Y%m%d")
+    bars = zzshare.fetch_daily_rows(quote.get("code"), quote.get("exchange"), sd, ed)
+    if not bars:
+        raise MarketDataError(f"zzshare 返回空日K: {quote.get('code')}.{quote.get('exchange')}")
+    rows = bars if start_date else bars[-settings.market_kline_days:]
+    if rows:
+        rows[-1]["turnover_rate"] = rows[-1]["turnover_rate"] or float(quote.get("turnover_rate") or 0)
+    return rows
+
+
 _TUSHARE_INDUSTRY_MAP: dict[str, str] | None = None
 
 
@@ -1040,9 +1062,14 @@ def _quote_sources(settings: Any) -> list[str]:
 
 def _kline_sources(settings: Any) -> list[str]:
     # 已退役的源（当前为 xiaoshi，端点不可达）即便 .env 里仍写着也不再进链。
-    return _retired.filter_active(
+    sources = _retired.filter_active(
         _parse_source_list(getattr(settings, "kline_sources", "tushare"))
-    ) or ["tushare"]
+    )
+    from app.services.datasource import zzshare
+
+    if not zzshare.enabled():
+        sources = [s for s in sources if s != "zzshare"]
+    return sources or ["tushare"]
 
 
 def _parse_source_list(value: Any) -> list[str]:

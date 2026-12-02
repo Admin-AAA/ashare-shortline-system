@@ -86,7 +86,9 @@ def test_chain_position_and_disable_switch(monkeypatch):
     monkeypatch.setattr(ths_client, "is_enabled", lambda: True)
     qr._GATEWAY = None
     names = [p.name for p in qr.gateway()._providers]
-    assert names[:3] == ["tushare_rt_k", "ths_realtime", "sina_realtime"]
+    # ths 紧跟 rt_k；iFinD 是否入链取决于本机是否配 token，不参与前两位断言
+    assert names[:2] == ["tushare_rt_k", "ths_realtime"]
+    assert "sina_realtime" in names[2:]
 
     monkeypatch.setattr(ths_client, "is_enabled", lambda: False)  # ASHARE_THS_ENABLED=false
     qr._GATEWAY = None

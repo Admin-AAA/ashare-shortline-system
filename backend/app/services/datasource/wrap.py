@@ -42,6 +42,8 @@ PROVIDERS: dict[str, ProviderSpec] = {
     # （app/services/datasource/retired.py）；恢复订阅后把三行加回并删掉 retired 里的条目。
     "tushare_quote": ProviderSpec((("tushare", "quote"),), 0),
     "tushare_kline": ProviderSpec((("tushare", "kline"),), 0),
+    # zzshare 日 K 备份（bar.daily）：限流在 datasource/zzshare.py 里与分钟请求共用一个桶。
+    "zzshare_kline": ProviderSpec((("zzshare", "kline"),), 0),
     "tushare_limit_up": ProviderSpec((("tushare", "limit_up"),), 0),
     "tushare_concept_sector": ProviderSpec((("tushare", "concept_sector"),), 0),
     "tushare_capital_flow": ProviderSpec((("tushare", "capital_flow"),), 0),

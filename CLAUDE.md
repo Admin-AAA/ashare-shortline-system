@@ -67,8 +67,9 @@
 - 所有取数经统一数据网关（`backend/app/services/datasource/`，路由表 `routing_table.json`）：按源、按接口限流、重试、超时、熔断（跨进程共享，约 5 分钟放一个探测请求）、缓存、校验。禁止绕过网关直连上游。
 - Tushare 协议接口（日线/基本面/辅助数据）统一走 `TushareProviderRouter`，顺序由路由表决定：teajoin（480 RPM）为主源，promax（180 RPM）与 quantdata（90 RPM）作回退。能力矩阵 `backend/docs/datasource_capability_matrix.md` 由 `scripts/probe_datasource_capabilities.py` 生成，勿手改。
 - teajoin 的 key 只放 `backend/.env`，不写进文档、提交或记忆。
-- 实时行情 `quote.realtime` 链：Promax rt_k → 同花顺 → 新浪 → 通达信 → 腾讯 → AKShare → QuantData rt_min；仅对候选股按需调用；实盘行情优先于批量补数。
-- 历史分钟 `bar.minute` 链：Baostock → Tushare `stk_mins`（Promax 门禁：HTTP 202 视为生成中并回退；200 响应须通过整分钟/交易时段/时间唯一性校验）→ 新浪/腾讯备份（默认关闭）。
+- 实时行情 `quote.realtime` 链：Promax rt_k → 同花顺 → iFinD `real_time_quotation` → 新浪 → 通达信 → 腾讯 → AKShare → QuantData rt_min；仅对候选股按需调用；实盘行情优先于批量补数。
+- 历史分钟 `bar.minute` 链：Baostock → iFinD `high_frequency` → Tushare `stk_mins`（Promax 门禁：HTTP 202 视为生成中并回退；200 响应须通过整分钟/交易时段/时间唯一性校验）→ zzshare `stk_mins`（5/15/30/60 分钟）→ 新浪/腾讯备份（默认关闭）。
+- 日 K `bar.daily` 链：Tushare → zzshare `v3/market/kline/day`（`ASHARE_KLINE_SOURCES` 控制）。
 - 新闻公告：`news_sources` 默认 tushare,eastmoney；公告补数走东方财富/巨潮；同花顺快讯是市场级，不并入个股新闻链。
 - 概念成分股：Tushare `ths_member`；筹码分布：`cyq_perf`；板块广度：同花顺。
 - 股东减持：`stk_holdertrade(trade_type=DE)` 每晚 21:00 补数后、出票前按公告日窗口增量写 `data/midterm/events/holdertrade_de_<年>.parquet`（`holdertrade_de_refresh.py`），mid-reduce-dip 读它（2026-11-29 起暂停日频，拉取照常）；失败或交易日 0 行告警。

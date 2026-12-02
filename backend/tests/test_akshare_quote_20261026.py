@@ -203,9 +203,9 @@ def test_chain_position_is_after_tencent_before_rt_min(monkeypatch):
     qr._GATEWAY = None
     names = [p.name for p in qr.gateway()._providers]
     # 小石快照 2026-11-15 退役，链末不再有它
-    # 同花顺实时（ths_realtime）紧跟 rt_k 之后；iFinD 实时行情接在通达信之后
+    # 同花顺实时（ths_realtime）紧跟 rt_k 之后；iFinD 实时行情紧跟 ths
     assert names == [
-        "tushare_rt_k", "ths_realtime", "sina_realtime", "tdx_quote", "ifind_quote", "tencent_qt",
+        "tushare_rt_k", "ths_realtime", "ifind_quote", "sina_realtime", "tdx_quote", "tencent_qt",
         "akshare_snapshot", "tushare_rt_min",
     ]
     qr._GATEWAY = None

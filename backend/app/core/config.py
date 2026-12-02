@@ -105,6 +105,13 @@ class Settings(BaseSettings):
     ifind_base_url: str = "https://quantapi.51ifind.com/api/v1"
     ifind_rate_limit_per_minute: int = 300      # 免费版单函数 QPS 10；按 5 次/秒留余量
     ifind_timeout_seconds: float = 20.0
+    # zzshare（自在量化开放接口，见 datasource/zzshare.py）：bar.daily 日 K 与 bar.minute 5/15/30/60 分钟备份。
+    # 匿名即可用，分钟接口匿名限频 30 次/分钟；配置 token 后请求头换成正式 sdk-key。
+    zzshare_enabled: bool = True                # ASHARE_ZZSHARE_ENABLED=false 整体关闭
+    zzshare_token: str = Field(default="", repr=False)  # ASHARE_ZZSHARE_TOKEN；留空 = 匿名
+    zzshare_base_url: str = "https://api.zizizaizai.com"
+    zzshare_rate_limit_per_minute: int = 30
+    zzshare_timeout_seconds: float = 20.0
     tushare_teajoin_intraday_yield: bool = False
     tushare_teajoin_intraday_read_timeout_seconds: float = 15.0
     # * promax 额度专留实时行情（rt_k/rt_min）：其余接口的链路里只要还有别的上游，就不把 promax 放进去；
@@ -162,7 +169,7 @@ class Settings(BaseSettings):
     tushare_connect_timeout_seconds: float = 5.0
     tushare_read_timeout_seconds: float = 120.0
     quote_sources: str = "xiaoshi,tushare"
-    kline_sources: str = "xiaoshi,tushare"
+    kline_sources: str = "xiaoshi,tushare,zzshare"  # xiaoshi 已退役，实际链 = tushare -> zzshare
     market_scan_size: int = 6000
     market_candidate_count: int = 0  # 0 = 不在首段召回前硬截断，交给宽召回窗口与后续精排控制
     market_broad_recall_count: int = 6000  # 两段召回第一段：让全部可交易股票进入策略层，由各策略 universe 规则自行筛选

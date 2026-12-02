@@ -1,4 +1,4 @@
-"""Dataset ``bar.minute``: xiaoshi 1-min history (resampled) -> Baostock (5m+) | Tushare stk_mins (1m).
+"""Dataset ``bar.minute``: Baostock (5m+) | ifind high_frequency (1m+) -> Tushare stk_mins (1m) -> zzshare (5m+) -> Sina/Tencent web backups.
 
 Adapters wrap the existing, unchanged fetchers in ``tushare_client`` so normalized rows
 are byte-identical; the gateway adds DB enable switches, a cross-process shared limiter
@@ -93,6 +93,12 @@ def _ifind():
     return ifind.minute_provider()  # 同花顺 iFinD 分钟 K 线；ASHARE_IFIND_ENABLED=false 或未配 token 时不入链
 
 
+def _zzshare():
+    from app.services.datasource import zzshare
+
+    return zzshare.minute_provider()  # zzshare 5/15/30/60 分钟 K 线；ASHARE_ZZSHARE_ENABLED=false 时不入链
+
+
 _GATEWAY: DatasetGateway | None = None
 
 
@@ -102,8 +108,8 @@ def gateway() -> DatasetGateway:
         from app.services.datasource import retired as _retired
 
         providers = [
-            XiaoshiMinuteProvider(), BaostockMinuteProvider(), TushareStkMinsProvider(),
-            _ifind(),
+            XiaoshiMinuteProvider(), BaostockMinuteProvider(), _ifind(), TushareStkMinsProvider(),
+            _zzshare(),
             *_web_backups(),  # flags bar.minute.sina / bar.minute.tencent (default off)
         ]
         # 退役源不进链：小石端点不可达时它是链首，每次空耗 6~16 秒，8 线程并发补数会撞

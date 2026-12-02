@@ -230,7 +230,12 @@ def test_unified_minute_entry_skips_retired_xiaoshi(monkeypatch) -> None:
         }
     ]
     # 小石 2026-11-15 退役：即便它的取数函数仍能返回数据，统一入口也不得再用它，
-    # 必须落到 Tushare stk_mins（链上已无 xiaoshi_min1）。
+    # 必须落到 Tushare stk_mins（链上已无 xiaoshi_min1）。iFinD / zzshare 会真连上游，这里关掉。
+    from app.services.datasource import bar_minute, ifind, zzshare
+
+    monkeypatch.setattr(ifind, "enabled", lambda: False)
+    monkeypatch.setattr(zzshare, "enabled", lambda: False)
+    monkeypatch.setattr(bar_minute, "_GATEWAY", None)
     monkeypatch.setattr("app.services.tushare_client._fetch_xiaoshi_minute_kbars", lambda *args, **kwargs: rows)
     monkeypatch.setattr(
         "app.services.tushare_client._fetch_tushare_minute_kbars",

@@ -1,4 +1,4 @@
-"""Dataset ``quote.realtime``: promax rt_k -> ths market_data_cn -> sina realtime_quote -> tdx hq (pytdx) -> tencent (flag) -> akshare snapshot -> quantdata rt_min -> xiaoshi snapshot.
+"""Dataset ``quote.realtime``: promax rt_k -> ths market_data_cn -> ifind real_time_quotation -> sina realtime_quote -> tdx hq (pytdx) -> tencent (flag) -> akshare snapshot -> quantdata rt_min.
 
 Fill mode: each provider is asked only for codes still missing.  Every adapter
 returns ``{code6: row}`` normalized to ``SCHEMAS["quote.realtime"]``.
@@ -237,7 +237,7 @@ def gateway() -> DatasetGateway:
         from app.services.datasource import retired as _retired
 
         providers = [
-            RtkProvider(), _ths(), _sina(), _tdx(), _ifind(), _tencent(), _akshare(),
+            RtkProvider(), _ths(), _ifind(), _sina(), _tdx(), _tencent(), _akshare(),
             RtMinProvider(), XiaoshiSnapshotProvider(),
         ]
         # 退役源（小石端点不可达）不进链；类保留，恢复订阅时去掉过滤即可复活。

@@ -26,6 +26,7 @@ LABELS: dict[str, str] = {
     "akshare_qvix": "QVIX波动率",
     "ths_realtime": "同花顺实时", "ths_block": "同花顺板块广度", "ths_news": "同花顺快讯",
     "ifind_quote": "同花顺iFinD实时", "ifind_minute": "同花顺iFinD分钟",
+    "zzshare_kline": "自在量化日K", "zzshare_minute": "自在量化分钟",
     "promax": "Promax", "quantdata": "QuantData", "teajoin": "Teajoin",
 }
 # Tushare 路由下游的接口：这些 provider 还受 tushare:<pro>:<api> 路由熔断约束。
