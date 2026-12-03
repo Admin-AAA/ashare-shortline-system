@@ -6,7 +6,7 @@
 .qchip--none { color: var(--muted); font-weight: 400; cursor: default; }
 .qs { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; margin: 10px 0 4px; }
 .qs__chipcol { display: flex; flex-direction: column; justify-content: center; gap: 4px; padding-right: 4px; }
-.qs__g { display: flex; flex-direction: column; gap: 1px; flex: 1 1 118px; max-width: 200px; min-width: 112px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-soft); cursor: help; }
+.qs__g { display: flex; flex-direction: column; gap: 1px; flex: 1 1 140px; max-width: 248px; min-width: 112px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-soft); cursor: help; }
 .qs__l { font-size: 11px; color: var(--muted); white-space: nowrap; }
 .qs__v { display: flex; align-items: baseline; gap: 8px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .qs__v b { font-size: 15px; font-weight: 650; }
@@ -21,7 +21,7 @@
 .qs__none { color: var(--muted); font-size: 12px; align-self: center; }
 .qs__hint { font-size: 12px; color: var(--muted); margin: 4px 0 8px; line-height: 1.6; }
 @media (max-width: 720px) { .qs__g { flex: 1 1 calc(50% - 8px); max-width: none; } }
-/* 短线推荐卡折叠行：一行看到主策略的稳健/彩票 + 回测近12月每笔 + 实盘已卖出每笔 */
+/* 短线推荐卡折叠行：一行看到主策略的稳健/彩票 + 回测近12月每笔 + 实盘当前收益 */
 .qinline { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: help; }
 .qinline b { font-weight: 650; color: var(--ink); }
 .qinline b.qs__up { color: var(--market-up); }

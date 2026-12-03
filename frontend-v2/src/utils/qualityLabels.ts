@@ -37,7 +37,7 @@ export function researchWindowCopy(quality?: {
   if (r12?.source === "rolling") {
     const span = r12.window ? `窗口 ${r12.window}` : "每月重算的窗口";
     const what = r12.series === "rolling_short"
-      ? "短线滚动：回放覆盖终点及以前用历史重建，之后用实盘已成交，合成这一格。与旁边「实盘已卖出」「回放已卖出」不是同一批笔。"
+      ? "短线滚动：回放覆盖终点及以前用历史重建，之后用实盘已成交，合成这一格。与旁边「实盘当前收益」「回放已卖出」不是同一批笔。"
       : "中长线滚动：用现行生产选股在研究里重放，只算窗口内已卖出的笔。不是实盘前瞻，也不是上线时冻结的回测。";
     const stale = r12.stale ? "\n这份滚动结果已超过 45 天未更新。" : "";
     return {
@@ -112,27 +112,25 @@ export function qualityChipTip(quality?: {
 
 /**
  * 稳健标签与第三格中位数相反时的黄芯片。
- * 第三格是前瞻或实盘时，芯片必须沿用这一格的名字，不能写成回放。
+ * 中位数跟这一格的当前收益走（含持有中浮动）。芯片不能写成回放，也不能再叫已结算。
  */
 export function warnChipCopy(
   realizedKind: "前瞻" | "回放",
   realizedCopy?: { label: string } | null,
 ): { label: string; title: string } {
-  if (realizedCopy?.label) {
-    const name = realizedCopy.label;
-    return {
-      label: name,
-      title: `标签按研究口径判定，但「${name}」的中位数为负，请留意两者不一致。`,
-    };
-  }
   if (realizedKind === "回放") {
+    const name = realizedCopy?.label || "回放已平仓";
     return {
       label: "回放",
-      title: "标签按研究口径判定，但近12个月回放已平仓的中位数为负，请留意两者不一致。与左边研究格的数字不必相同。",
+      title: realizedCopy?.label
+        ? `标签按研究口径判定，但「${name}」的中位数为负，请留意两者不一致。`
+        : "标签按研究口径判定，但近12个月回放已平仓的中位数为负，请留意两者不一致。与左边研究格的数字不必相同。",
     };
   }
+  const name = realizedCopy?.label || "前瞻当前收益";
+  const short = name.startsWith("实盘当前") ? "实盘当前" : name.startsWith("实盘") ? "实盘" : "前瞻当前";
   return {
-    label: "前瞻",
-    title: "标签按研究口径判定，但前瞻已结算的中位数为负，请留意两者不一致。这一格是实盘前瞻已结算。",
+    label: short,
+    title: `标签按研究口径判定，但「${name}」的中位数为负。这一格是已入场推荐的当前收益，含持有中浮动。`,
   };
 }

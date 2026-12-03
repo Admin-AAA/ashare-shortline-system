@@ -288,7 +288,15 @@ export type HorizonStats = { n: number; win_rate: number | null; avg_ret: number
   avg_days: number | null; delayed_exit: number; holding: number; pending: number; skipped: number; total_picks: number;
   /** 同信号日、同持有期、同成本的全市场等权基准（EWALL.A）：平均基准收益与平均超额；能算出基准的笔数。 */
   bench_n?: number; bench_avg_ret?: number | null; excess_avg_ret?: number | null };
-export type HorizonStrategyStats = HorizonStats & { strategy_id: string; strategy_name: string; hold_days: number; first_signal: string | null; last_signal: string | null };
+/** 画像前瞻格：已入场当前收益。n/avg/median 含持有中浮动；pending 不进样本。 */
+export type HorizonCurrentMark = {
+  n: number; avg_ret: number | null; median_ret: number | null;
+  closed_n: number; floating_n: number; pending_n: number;
+};
+export type HorizonStrategyStats = HorizonStats & {
+  strategy_id: string; strategy_name: string; hold_days: number; first_signal: string | null; last_signal: string | null;
+  mark?: HorizonCurrentMark;
+};
 /** 同一信号日同一只票被几个策略同时推荐；≥5 是组合里最大的集中度来源。 */
 export type HorizonOverlapStats = HorizonStats & { bucket: string };
 /** 中线组合视图（backend/app/services/overlap_portfolio.py）：A 跟全部策略买（每笔一份）/ B 去重每票一份。
@@ -310,11 +318,11 @@ export type HorizonOverlapPortfolios = { cost_pct: number; slots: number; eligib
   curves: { dates: string[]; A: number[]; B: number[]; bench: number[] };
   recent_signal_days: number;
   recent_days: { signal_date: string; picks: number; stocks: number; shared: OverlapSharedPick[] }[] };
-/** 策略画像「回放已平仓」：后端按信号日截近 365 天，不随诊断页 window_days 改变。 */
+/** 策略画像：后端按信号日截近 365 天，不随诊断页 window_days 改变。 */
 export type HorizonPortraitRealized = {
   window_days: number; window_basis: string; window_start: string; window_end: string; note?: string;
   by_origin: Record<HorizonOrigin, HorizonStats>; by_strategy: HorizonStrategyStats[];
-  /** 窗口内只有实盘已平仓。live.n>0 时画像条改读这份，避免把回放算进「前瞻已结算」。 */
+  /** 只含实盘。n 仍是已平仓；前瞻格读 mark（已入场当前收益）。mark 合计为 0 时画像才改读回放。 */
   by_strategy_live?: HorizonStrategyStats[];
 };
 /** 诊断页实盘已平仓样本的实际覆盖。n 与 by_origin.live.n 同一批；open_count 是持有中，未计入 n。 */

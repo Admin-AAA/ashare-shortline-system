@@ -302,7 +302,7 @@ function StockHits({ id }: { id: string }) {
       {sb.length >= 2 && <span className="tag tag--warn">×{sb.length} 策略</span>}
       {d.data.entry_rule && <span className="small" style={{ marginLeft: 12 }}><span className="muted">入场规则：</span>{d.data.entry_rule}</span>}
       {d.data.risk_tags?.length ? <span className="small" style={{ marginLeft: 12 }}><span className="muted">风险提示（仅供参考，不影响出票）：</span>{d.data.risk_tags.join("、")}</span> : null}
-      {sb.length > 0 && <div style={{ flexBasis: "100%" }}>{sb.map((s, i) => <div key={s.strategy_id + i} style={{ marginTop: 4 }}><span className="small muted">{strategyShortName(s.strategy_id, s.strategy_name)} · 回测与已结算每笔收益</span><ShortStrip id={s.strategy_id} style={{ marginTop: 4 }} /></div>)}</div>}
+      {sb.length > 0 && <div style={{ flexBasis: "100%" }}>{sb.map((s, i) => <div key={s.strategy_id + i} style={{ marginTop: 4 }}><span className="small muted">{strategyShortName(s.strategy_id, s.strategy_name)} · 回测与实盘当前收益</span><ShortStrip id={s.strategy_id} style={{ marginTop: 4 }} /></div>)}</div>}
     </div>
   );
 }

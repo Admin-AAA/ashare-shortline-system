@@ -163,6 +163,40 @@ def test_portrait_live_series_excludes_replay(tmp_path, monkeypatch):
     assert live["mid-repurchase-plan-underreact"]["n"] == 1 and live["mid-repurchase-plan-underreact"]["avg_ret"] == 1.0
 
 
+def test_portrait_live_mark_is_entered_current_return_without_replay():
+    """前瞻格把持有中浮动算进均值和中位数；待买入、取消、回放、窗口外都不进这个样本。已平仓 n 仍不含浮动。"""
+    plan = "mid-repurchase-plan"
+    name = "回购预案事件（金额≥市值0.5%，持20日）"
+
+    def row(origin, status, ret, signal_date, code):
+        return {
+            "origin": origin, "status": status, "ret": ret, "signal_date": signal_date, "code": code,
+            "strategy_id": plan, "strategy_name": name, "hold_days": 20,
+        }
+
+    rows = [
+        row("live", "closed", -8.0, "2026-06-01", "A"),
+        row("live", "closed", -2.0, "2026-07-01", "B"),
+        row("live", "holding", 4.0, "2026-11-20", "D"),
+        row("live", "pending", 0.0, "2026-12-01", "E"),
+        row("live", "skipped", 0.0, "2026-08-01", "S"),
+        row("replay", "closed", 99.0, "2026-05-01", "F"),
+        row("replay", "holding", 50.0, "2026-11-01", "G"),
+        row("live", "closed", 100.0, "2024-01-02", "OLD"),
+    ]
+    p = ha.portrait_realized_12m(rows, "mid", today=dt.date(2026, 12, 3))
+    live = {s["strategy_id"]: s for s in p["by_strategy_live"]}
+    mark = live[plan]["mark"]
+    assert mark["n"] == 3 and mark["closed_n"] == 2 and mark["floating_n"] == 1 and mark["pending_n"] == 1
+    assert mark["avg_ret"] == -2.0 and mark["median_ret"] == -2.0
+    assert live[plan]["n"] == 2 and live[plan]["avg_ret"] == -5.0
+    mixed = {s["strategy_id"]: s for s in p["by_strategy"]}
+    assert "mark" not in mixed[plan]
+    assert mixed[plan]["n"] == 3  # 两笔实盘已平仓 + 回放已平仓；浮动和待买入仍不在已平仓 n 里
+    assert p["by_origin"]["live"]["n"] == 2 and p["by_origin"]["live"]["holding"] == 1
+    assert "浮动" in p["note"] and "回放不进 mark" in p["note"]
+
+
 def test_live_closed_coverage_is_the_closed_live_sample_only():
     """诊断页并排的实盘已平仓要带上实际覆盖：信号日只取已平仓实盘，持有中另计，回放/补跑/盘中浮动都不混进来。"""
     plan = "回购预案事件（金额≥市值0.5%，持20日）"
