@@ -1483,6 +1483,13 @@ def _metrics_by_strategy(
         metric_rows = _metric_records_from_rows(item["rows"], benchmark_by_rec)
         metrics = _compute_full_metrics(metric_rows)
         sold_fields = _sold_trade_fields(metric_rows)
+        # 画像前瞻格：近 12 个月已入场的当前收益。只挂在 live_forward 上，回放响应没有这些字段。
+        # sold_* 仍是已卖出，供其它页面；不把待买入或持有中写进 sold_count。
+        mark_fields: dict[str, Any] = {}
+        if sample_scope == LIVE_FORWARD_SCOPE:
+            from app.services.live_current_return import short_live_mark_fields
+
+            mark_fields = short_live_mark_fields(item["rows"], today=date.today())
         # 最近一次该策略出现在该口径推荐中的交易日（北极星 C 项：策略可追溯）
         last_rec_date = max(
             (str(getattr(r, "trade_date", "") or "") for r in item["rows"]),
@@ -1505,6 +1512,7 @@ def _metrics_by_strategy(
             "horizon_metrics": _horizon_metrics_for_rows(item["rows"], horizon_records),
             **_group_metric_fields(metrics),
             **sold_fields,
+            **mark_fields,
             "date_range": _window_meta(window_days, start_date, end_date, len(rows), metrics["trade_count"]),
         })
     return sorted(result, key=lambda x: (x["sample_count"], x["hit_rate"], x["avg_score"]), reverse=True)

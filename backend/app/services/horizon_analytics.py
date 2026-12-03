@@ -2,7 +2,8 @@
 
 数据来源与「按批次复盘」完全相同（picks/*.json + midterm_service._load_batch 实时按日K结算），
 这里只做平铺和聚合，不另存一份结果，口径因此与复盘页一致：
-- 只有 status=closed 的笔计入胜率/盈亏比（已扣 0.27% 成本：税费 0.07% + 双边滑点 0.20%，与短线执行政策同源）；持有中为浮动收益，不计入。
+- 只有 status=closed 的笔计入胜率/盈亏比（已扣 0.27% 成本：税费 0.07% + 双边滑点 0.20%，与短线执行政策同源）；持有中为浮动收益，不计入诊断汇总。
+- 策略画像前瞻格另读 by_strategy_live.mark：同一近 12 个月窗口里，实盘已平仓用结算收益，持有中用已有浮动收益，待买入不进样本。回放不进 mark。
 - 胜：ret>0；盈亏比 = 平均盈利 / |平均亏损|；PF = 盈利总和 / |亏损总和|。
 - 基准：bench_ret/excess_ret 为同信号日、同持有期、同成本的全市场等权基准（index_daily 的 EWALL.A）与超额；
   stats 汇总为 bench_avg_ret / excess_avg_ret / bench_n。基准缺日时该笔不计入超额。
@@ -20,6 +21,7 @@ from statistics import median
 from typing import Any, Iterable
 
 from app.services import midterm_service as ms
+from app.services.live_current_return import horizon_live_mark
 from app.services.return_quality import quality_metrics
 
 _PICK_FIELDS = (
@@ -221,23 +223,28 @@ def live_closed_coverage(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
 
 
 def portrait_realized_12m(rows: Iterable[dict[str, Any]], horizon: str, *, today: _dt.date) -> dict[str, Any]:
-    """画像条用的近 12 个月已平仓。按信号日截取，不受调用方 window_days 影响。
+    """画像条用的近 12 个月样本。按信号日截取，不受调用方 window_days 影响。
 
-    回放格用 by_strategy（窗口内全部来源）。窗口内已有真实前瞻平仓时，前端改读 by_strategy_live，避免把回放算进「前瞻已结算」。
-    已平仓才进入 n/avg/median（见 stats）。前端直接读本块，不再自己算窗口。"""
+    回放格用 by_strategy（窗口内全部来源的已平仓）。前瞻格读 by_strategy_live.mark：
+    只含 origin=live，已平仓用结算 ret，持有中用已有浮动 ret，待买入不进收益。
+    by_strategy_live 的 n/avg_ret/median_ret 仍是已平仓，诊断页和 live_closed_coverage 不改。
+    窗口内实盘已入场（mark.n）为 0 时，前端才把这一格标成回放。"""
     start = (today - _dt.timedelta(days=PORTRAIT_CLOSED_WINDOW_DAYS)).isoformat()
     windowed = [r for r in rows if str(r.get("signal_date") or "") >= start]
     live_rows = [r for r in windowed if r.get("origin") == "live"]
 
-    def _by_strategy(pool: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _by_strategy(pool: list[dict[str, Any]], *, with_mark: bool = False) -> list[dict[str, Any]]:
         out = []
         for sid, meta in ms.STRATEGIES.items():
             if meta.get("horizon") != horizon:
                 continue
             sr = [r for r in pool if r["strategy_id"] == sid]
-            out.append({"strategy_id": sid, "strategy_name": meta.get("name", sid), "hold_days": ms._hold(sid),
-                        "first_signal": min((r["signal_date"] for r in sr), default=None),
-                        "last_signal": max((r["signal_date"] for r in sr), default=None), **stats(sr)})
+            row = {"strategy_id": sid, "strategy_name": meta.get("name", sid), "hold_days": ms._hold(sid),
+                   "first_signal": min((r["signal_date"] for r in sr), default=None),
+                   "last_signal": max((r["signal_date"] for r in sr), default=None), **stats(sr)}
+            if with_mark:
+                row["mark"] = horizon_live_mark(sr)
+            out.append(row)
         return out
 
     return {
@@ -246,14 +253,15 @@ def portrait_realized_12m(rows: Iterable[dict[str, Any]], horizon: str, *, today
         "window_start": start,
         "window_end": today.isoformat(),
         "note": (
-            "策略画像「回放已平仓」用 by_strategy：信号日落在锚点往前 365 个自然日内（含锚点当天）的已平仓，含回放/旧文件。"
-            "该窗口内 by_origin.live.n>0 时，画像改读 by_strategy_live（只含实盘）。"
+            "策略画像回放格用 by_strategy：信号日落在锚点往前 365 个自然日内（含锚点当天）的已平仓，含回放/旧文件。"
+            "前瞻格读 by_strategy_live.mark：同一窗口、只含实盘。已平仓用结算收益，持有中用已有浮动收益，待买入只计数。"
+            "回放不进 mark。by_strategy_live 的 n/avg_ret 仍是已平仓。mark.n 合计为 0 时，前端才把这一格标成回放。"
             "锚点是本次请求的 today（缺省为当天自然日）。与 rolling_r12 的 window_start=cutoff-365 天同一长度，按信号日。"
-            "策略卡「滚动研究·近12个月」是每月重算；上线快照在 quality.adoption。两者与本块已平仓样本的引擎名额和路径不同，数字不必相等。"
+            "策略卡「滚动研究·近12个月」是每月重算；上线快照在 quality.adoption。两者与本块样本的引擎名额和路径不同，数字不必相等。"
         ),
         "by_origin": {o: stats(r for r in windowed if r["origin"] == o) for o in ORIGINS},
         "by_strategy": _by_strategy(windowed),
-        "by_strategy_live": _by_strategy(live_rows),
+        "by_strategy_live": _by_strategy(live_rows, with_mark=True),
     }
 
 

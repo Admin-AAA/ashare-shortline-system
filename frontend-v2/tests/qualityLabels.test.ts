@@ -34,18 +34,21 @@ test("短线滚动的说明指出它不是旁边的实盘或回放格", () => {
   const copy = researchWindowCopy({
     R12: { source: "rolling", series: "rolling_short", window: "2025-12-01~2026-12-01", n: 40, avg: 1 },
   });
-  assert.match(copy.tip, /实盘已卖出/);
+  assert.match(copy.tip, /实盘当前收益/);
   assert.match(copy.tip, /不是同一批笔/);
 });
 
-test("前瞻已结算的黄芯片不叫回放；回放格才叫回放", () => {
+test("当前收益的黄芯片不叫回放，也不叫已结算；回放格才叫回放", () => {
   const live = warnChipCopy("前瞻");
-  assert.equal(live.label, "前瞻");
+  assert.equal(live.label, "前瞻当前");
+  assert.match(live.title, /含持有中浮动/);
   assert.doesNotMatch(`${live.label}${live.title}`, /回放/);
-  assert.match(live.title, /实盘前瞻/);
+  assert.doesNotMatch(`${live.label}${live.title}`, /已结算/);
 
-  const sold = warnChipCopy("前瞻", { label: "实盘已卖出" });
-  assert.equal(sold.label, "实盘已卖出");
+  const sold = warnChipCopy("前瞻", { label: "实盘当前收益·近12个月" });
+  assert.equal(sold.label, "实盘当前");
+  assert.match(sold.title, /实盘当前收益·近12个月/);
+  assert.match(sold.title, /浮动/);
   assert.doesNotMatch(`${sold.label}${sold.title}`, /回放/);
 
   const replay = warnChipCopy("回放");

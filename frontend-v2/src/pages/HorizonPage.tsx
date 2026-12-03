@@ -70,8 +70,8 @@ export function HorizonPage({ horizon, view = "strategies" }: { horizon: H; view
   );
 }
 
-/** 各策略已结算每笔收益（/api/horizons/{h}/metrics 的 portrait_realized_12m，只读）。
- * 窗口由后端按信号日截近 12 个月；真实前瞻 0 笔时标注「回放」。前端不自己算起止日。 */
+/** 各策略前瞻当前收益（/api/horizons/{h}/metrics 的 portrait_realized_12m.by_strategy_live.mark）。
+ * 已入场合计为 0 时这一格改标「回放已平仓」。窗口由后端按信号日给出，前端不自己算起止日。 */
 type Realized = {
   liveN: number | null;
   of: (id: string) => RealizedStats | null;
@@ -81,14 +81,29 @@ type Realized = {
 function useHorizonRealized(horizon: H): Realized {
   const mt = useApi<HorizonMetricsResponse>(() => api.horizonMetrics(horizon, "all"), [horizon]);
   const block = mt.data?.portrait_realized_12m;
-  const liveN = block ? (block.by_origin?.live?.n ?? 0) : null;
-  const series = liveN != null && liveN > 0 ? (block?.by_strategy_live ?? block?.by_strategy) : block?.by_strategy;
+  const liveSeries = block?.by_strategy_live ?? [];
+  const hasMark = liveSeries.some((x) => x.mark != null);
+  const entered = liveSeries.reduce((n, x) => n + (x.mark?.n ?? 0), 0);
+  const closedLive = block?.by_origin?.live?.n ?? 0;
+  const liveN = block ? (hasMark ? entered : closedLive) : null;
+  const showLive = liveN != null && liveN > 0;
+  const series = showLive ? liveSeries : block?.by_strategy;
   const by = new Map((series ?? []).map((x) => [x.strategy_id, x]));
   return {
     liveN,
     kind: liveN === 0 ? "回放" : "前瞻",
     window: block ? { start: block.window_start, end: block.window_end, basis: block.window_basis } : null,
-    of: (id) => { const x = by.get(id); return x ? { n: x.n, avg: x.avg_ret, median: x.median_ret } : null; },
+    of: (id) => {
+      const x = by.get(id);
+      if (!x) return null;
+      if (showLive && x.mark) {
+        return {
+          n: x.mark.n, avg: x.mark.avg_ret, median: x.mark.median_ret,
+          floating: x.mark.floating_n, pending: x.mark.pending_n,
+        };
+      }
+      return { n: x.n, avg: x.avg_ret, median: x.median_ret };
+    },
   };
 }
 
@@ -335,7 +350,7 @@ function ReviewView({ horizon, list, rz, onPick }: { horizon: H; list: HorizonSt
           </div>
         </div>
         {sid !== "all" && <QualityStrip quality={list.find((x) => x.id === sid)?.metrics.quality} realized={rz.of(sid)} realizedKind={rz.kind} realizedWindow={rz.window} style={{ marginTop: 0 }} />}
-        <div className="qs__hint">{rz.liveN === 0 ? `真实前瞻已平仓 0 笔。画像条「回放已平仓」只统计近12个月（按信号日${rz.window?.start ? `，自 ${rz.window.start}` : ""}）；下方批次列表仍是全部已落盘回放。` : ""}每个批次展开后可看该策略的彩票型/稳健型标签与每笔收益。</div>
+        <div className="qs__hint">{rz.liveN === 0 ? `近12个月实盘已入场 0 笔。画像条这一格改为「回放已平仓」，只统计近12个月已平仓回放（按信号日${rz.window?.start ? `，自 ${rz.window.start}` : ""}）；下方批次列表仍是全部已落盘批次。` : ""}每个批次展开后可看该策略的彩票型/稳健型标签与每笔收益。</div>
         <div className="hz-muted" style={{ marginBottom: 8 }}>以下统计仅针对本页{filtered ? "筛选后" : ""}的 {shown.length} 个批次；已平仓收益含 0.27% 成本。</div>
         <div className="hz-metrics">
           <Kpi label="已平仓批次" value={String(closed.length)} />

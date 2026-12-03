@@ -2557,6 +2557,16 @@ export type StrategyStatsRow = {
   sold_avg_net_return?: number | null;
   sold_median_net_return?: number | null;
   sold_win_rate?: number | null;
+  /** live_forward 近 12 个月已入场当前收益（已卖出结算 + 持有中浮动）。回放响应没有。 */
+  mark_n?: number;
+  mark_avg_net_return?: number | null;
+  mark_median_net_return?: number | null;
+  mark_closed_n?: number;
+  mark_floating_n?: number;
+  mark_pending_n?: number;
+  mark_window_start?: string | null;
+  mark_window_end?: string | null;
+  mark_window_basis?: string | null;
 } & EvaluationKpiFields;
 
 export type PrecisionAtKRow = {
