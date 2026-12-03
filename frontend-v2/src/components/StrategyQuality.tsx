@@ -1,6 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
-import { realizedCountText, realizedStripCopy, soldStats, type RealizedWindow } from "../utils/realizedStrip";
+import {
+  formatReturnPct, inlineLivePieces, MIN_SAMPLE, portraitCellLines, realizedCountText, realizedStripCopy, soldStats,
+  type RealizedWindow,
+} from "../utils/realizedStrip";
 import { qualityChipTip, researchWindowCopy, warnChipCopy, type ResearchWindow } from "../utils/qualityLabels";
 import type { ReturnSourceQuality } from "./ReturnSourceBlock";
 import "../styles/quality.css";
@@ -19,10 +22,10 @@ export type RealizedStats = {
   floating?: number | null; pending?: number | null;
 };
 
-export const MIN_SAMPLE = 30;
+export { MIN_SAMPLE };
 
-const fmt = (v?: number | null) => (v == null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(2)}%`);
-const cls = (v?: number | null) => (v == null ? "" : v > 0 ? "qs__up" : v < 0 ? "qs__down" : "");
+const fmt = formatReturnPct;
+const cls = (v?: number | null) => (v == null || v === 0 ? "" : v > 0 ? "qs__up" : "qs__down");
 
 /** 标签文字直接取后端 quality.label（如「稳健型：多数交易都赚一点」）；这里只按前缀决定颜色，不做任何判定。 */
 export function QualityChip({ quality }: { quality?: StrategyQuality | null }) {
@@ -34,18 +37,25 @@ export function QualityChip({ quality }: { quality?: StrategyQuality | null }) {
 }
 
 
-function Pair({ label, tip, avg, median, extra, n, floating, low }: {
+function Pair({ label, tip, avg, median, extra, n, floating, guard }: {
   label: string; tip: string; avg?: number | null; median?: number | null; extra?: React.ReactNode;
-  n?: number | null; floating?: number | null; low?: boolean;
+  n?: number | null; floating?: number | null;
+  /** 前瞻/实盘/回放格：n=0 写暂无；0<n<30 仍显示收益，只加「样本较少」 */
+  guard?: boolean;
 }) {
+  const cell = portraitCellLines({ n, avg, median, floating, guard });
   return (
-    <div className={`qs__g${low ? " qs__g--low" : ""}`} title={tip}>
+    <div className="qs__g" title={tip}>
       <span className="qs__l">{label}</span>
       <span className="qs__v">
-        {low ? <b>{n ? "样本不足" : "暂无"}</b> : <b className={cls(avg)}>{fmt(avg)}</b>}
-        {!low && <i>中 <span className={cls(median)}>{fmt(median)}</span></i>}
+        <b className={cell.primaryClass}>{cell.primary}</b>
+        {cell.median != null && <i>中 <span className={cell.medianClass}>{cell.median}</span></i>}
       </span>
-      <span className="qs__s">{extra}{n != null && <em>{realizedCountText(n, floating)}</em>}</span>
+      <span className="qs__s">
+        {extra}
+        {cell.count != null && <em>{cell.count}</em>}
+        {cell.hint != null && <em className="qs__few">{cell.hint}</em>}
+      </span>
     </div>
   );
 }
@@ -65,30 +75,29 @@ export function QualityStrip({ quality, realized, realizedKind = "前瞻", reali
   const a = quality?.R12, b = quality?.N3;
   if (!quality && !realized && !replay?.stats) return <div className="qs" style={style}><QualityChip quality={null} /><span className="qs__none">暂无回测画像</span></div>;
   const rn = realized?.n ?? 0;
-  const low = rn < MIN_SAMPLE;
-  const lowNote = !low ? "" : realizedKind === "回放"
-    ? ` n=${rn} < ${MIN_SAMPLE}，样本不足`
-    : ` n=${rn} < ${MIN_SAMPLE}：平均 ${fmt(realized?.avg)}，中位数 ${fmt(realized?.median)}，样本太少仅供参考`;
+  const liveCell = portraitCellLines({ n: rn, avg: realized?.avg, median: realized?.median, floating: realized?.floating, guard: true });
+  const lowNote = liveCell.note;
   const pendingN = realized?.pending ?? 0;
   const pendingNote = pendingN > 0 ? `另有待买入 ${pendingN} 笔，尚未入场，不计入收益。` : "";
   const base = realizedStripCopy(realizedKind, realizedWindow, lowNote, pendingN);
   const copy = realizedCopy ? { label: realizedCopy.label, tip: realizedCopy.tip + pendingNote + lowNote } : base;
   const pn = replay?.stats?.n ?? 0;
-  const replayLow = pn < MIN_SAMPLE;
-  const replayNote = replayLow ? ` n=${pn} < ${MIN_SAMPLE}：平均 ${fmt(replay?.stats?.avg)}，中位数 ${fmt(replay?.stats?.median)}，样本太少仅供参考` : "";
+  const replayCell = portraitCellLines({ n: pn, avg: replay?.stats?.avg, median: replay?.stats?.median, guard: true });
+  const replayNote = replayCell.note;
   const steady = !!quality?.label?.startsWith("稳健");
-  const warn = steady && !low && (realized?.median ?? 0) < 0;
+  // 黄芯片仍要满 MIN_SAMPLE 才出现：4 笔的负中位数已经写在格子里，不再另打「稳健不一致」。
+  const warn = steady && rn >= MIN_SAMPLE && (realized?.median ?? 0) < 0;
   const warnChip = warnChipCopy(realizedKind, copy);
   const research = researchWindowCopy(quality);
-  const replayWarn = steady && !!replay && !replayLow && (replay.stats?.median ?? 0) < 0;
+  const replayWarn = steady && !!replay && pn >= MIN_SAMPLE && (replay.stats?.median ?? 0) < 0;
   return (
     <div className="qs" style={style}>
       <div className="qs__chipcol"><QualityChip quality={quality} /></div>
       <Pair label={research.label} tip={research.tip} avg={a?.avg} median={a?.median} n={a?.n} />
       <Pair label="上线快照·2024起" tip={`上线研究快照：2024-01 至今（约2.8年），不随月度滚动更新。回测研究口径（多数扣 0.3%/笔），每笔平均 / 中位数 / 笔数`} avg={b?.avg} median={b?.median} n={b?.n}
         extra={<i title="两头各去 5% 后的平均">去极值 <span className={cls(b?.trim_both5)}>{fmt(b?.trim_both5)}</span></i>} />
-      <Pair label={copy.label} tip={copy.tip} avg={realized?.avg} median={realized?.median} n={realized?.n ?? 0} floating={realized?.floating} low={low} />
-      {replay && <Pair label={replay.label} tip={replay.tip + replayNote} avg={replay.stats?.avg} median={replay.stats?.median} n={pn} low={replayLow} />}
+      <Pair label={copy.label} tip={copy.tip} avg={realized?.avg} median={realized?.median} n={realized?.n ?? 0} floating={realized?.floating} guard />
+      {replay && <Pair label={replay.label} tip={replay.tip + replayNote} avg={replay.stats?.avg} median={replay.stats?.median} n={pn} guard />}
       {warn && <span className="qchip qchip--lottery qs__warn" title={warnChip.title}>{warnChip.label}中位数 {fmt(realized?.median)}</span>}
       {replayWarn && <span className="qchip qchip--lottery qs__warn" title={`标签按研究口径判定，但「${replay!.label}」的中位数为负，请留意两者不一致。`}>回放中位数 {fmt(replay!.stats?.median)}</span>}
     </div>
@@ -146,21 +155,29 @@ export function ShortStrip({ id, style }: { id: string; style?: React.CSSPropert
     replay={{ stats: replay, ...SHORT_REPLAY_COPY }} style={style} />;
 }
 
-/** 推荐卡片折叠行用的一行字：稳健/彩票 + 近12个月回测每笔 + 实盘当前收益（满 30 笔才给数，否则写笔数）。 */
+/** 推荐卡片折叠行用的一行字：稳健/彩票 + 近12个月回测每笔 + 实盘当前收益。
+ * 实盘不足 30 笔也写出均值和中位数，不改成「样本不足」。 */
 export function ShortReturnInline({ id }: { id: string }) {
   const get = useShortQuality();
   const { quality, realized, liveCopy } = get(id);
   const r12 = quality?.R12;
   const research = researchWindowCopy(quality);
   const rn = realized?.n ?? 0;
-  const liveText = rn >= MIN_SAMPLE ? fmt(realized?.avg) : `${rn} 笔，样本不足`;
+  const pieces = inlineLivePieces({ n: rn, avg: realized?.avg, median: realized?.median, floating: realized?.floating });
   const count = realizedCountText(rn, realized?.floating);
   const pendingNote = (realized?.pending ?? 0) > 0 ? `，另有待买入 ${realized?.pending} 笔不计入` : "";
+  const fewNote = portraitCellLines({ n: rn, avg: realized?.avg, median: realized?.median, guard: true }).note;
   return (
-    <span className="qinline" title={`${research.tip}\n${liveCopy.label}：每笔 ${fmt(realized?.avg)}，中位数 ${fmt(realized?.median)}，${count}${pendingNote}（不含回放）`}>
+    <span className="qinline" title={`${research.tip}\n${liveCopy.label}：每笔 ${fmt(realized?.avg)}，中位数 ${fmt(realized?.median)}，${count}${pendingNote}（不含回放）${fewNote}`}>
       <QualityChip quality={quality} />
       <span className="qinline__k">{research.inline}</span><b className={cls(r12?.avg)}>{fmt(r12?.avg)}</b>
-      <span className="qinline__k">实盘</span><b className={rn >= MIN_SAMPLE ? cls(realized?.avg) : ""}>{liveText}</b>
+      <span className="qinline__k">实盘</span>
+      {pieces.map((piece) => {
+        if (piece.role === "primary") return <b key={piece.role} className={piece.className}>{piece.text}</b>;
+        if (piece.role === "median") return <i key={piece.role}>中 <span className={piece.className}>{piece.text}</span></i>;
+        if (piece.role === "hint") return <em key={piece.role} className="qinline__few">{piece.text}</em>;
+        return <em key={piece.role}>{piece.text}</em>;
+      })}
     </span>
   );
 }
