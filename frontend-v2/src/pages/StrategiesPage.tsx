@@ -689,7 +689,10 @@ function StandaloneMetricsSection({
       <div style={{ display: "flex", gap: 12, alignItems: "baseline", flexWrap: "wrap" }}>
         <strong>每日独立运行策略（{d.strategies.length}）</strong>
         <span style={{ opacity: 0.7, fontSize: 12 }}>
-          近12月 {d.window?.start} ~ {d.window?.end}；近期自 {d.window?.recent_start}；更新于 {formatBj(d.generated_at)}
+          {d.rolling_window
+            ? `滚动研究近12个月 ${d.rolling_window}；上线快照窗口 ${d.window?.start ?? "—"} ~ ${d.window?.end ?? "—"}`
+            : `近12月上线快照 ${d.window?.start ?? "—"} ~ ${d.window?.end ?? "—"}`}
+          ；近期自 {d.window?.recent_start ?? "—"}；快照文件 {formatBj(d.generated_at)}
         </span>
       </div>
       <div style={{ overflowX: "auto" }}>
@@ -699,7 +702,7 @@ function StandaloneMetricsSection({
               <th style={{ ...th, textAlign: "left" }} rowSpan={2}>策略</th>
               <th style={{ ...th, textAlign: "left" }} rowSpan={2}>状态</th>
               <th style={{ ...th, textAlign: "left" }} rowSpan={2}>综合分</th>
-              <th style={th} colSpan={5}>近 12 个月</th>
+              <th style={th} colSpan={5}>{d.rolling_window ? "滚动研究·近12个月" : "上线快照·近12个月"}</th>
               <th style={th} colSpan={5}>近期窗口</th>
             </tr>
             <tr>
@@ -709,7 +712,7 @@ function StandaloneMetricsSection({
           <tbody>
             {rows.map((s) => (
               <tr key={s.strategy_id} style={{ borderTop: "1px solid var(--color-border)", textAlign: "right" }}>
-                <td style={{ textAlign: "left", padding: "4px 8px" }}>{s.name}</td>
+                <td style={{ textAlign: "left", padding: "4px 8px" }} title={s.snapshot_fallback ? "近12个月滚动窗口没有样本，这一行近12个月仍是上线快照" : undefined}>{s.name}{s.snapshot_fallback ? " · 上线快照" : ""}</td>
                 <td style={{ textAlign: "left", padding: "4px 8px" }}>{STATUS_LABEL[s.status] ?? s.status}</td>
                 <td style={{ textAlign: "left", padding: "4px 8px" }}><RankBadge r={s} /></td>
                 <MetricCells m={s.last_12m} />

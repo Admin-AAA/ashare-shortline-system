@@ -262,6 +262,11 @@ def list_strategies(
             item.update(_pending_backtest_info(db, sid, item["current_strategy_version"]))
         result.append(item)
 
+    # 画像条读的是 quality.R12。滚动重算原先只盖了 standalone 的 last_12m，这里同样盖到清单上的 quality。
+    from app.services.rolling_r12 import overlay_listed_qualities
+
+    overlay_listed_qualities(result)
+
     result.sort(
         key=lambda x: (
             # 页面按三窗回测均值排序：有回测收益的技能排在没有收益的技能之前，
@@ -363,10 +368,12 @@ def standalone_metrics(db: Session = Depends(get_db)):
 
     # 排序与卡面的近 12 个月数字用滚动重算（rolling_r12_latest.json，每月 22:30 自动重算）的最新口径；
     # recent 窗口与 method 说明仍来自快照。滚动里没有的策略保留快照数字并标 snapshot_fallback。
+    # 画像条的 quality.R12 在 GET /api/strategies 里覆盖，不在本接口。
     rolling_end = None
+    rolling_window = None
     got = recent_12m_rows()
     if got is not None:
-        cutoff, _label, by_sid = got
+        cutoff, rolling_window, by_sid = got
         rolling_end = cutoff
         for row in rows:
             v = by_sid.get(str(row.get("strategy_id")))
@@ -391,6 +398,8 @@ def standalone_metrics(db: Session = Depends(get_db)):
     return {
         "generated_at": _bj_offset(stored.get("generated_at")),
         "window": window,
+        "rolling_window": rolling_window,
+        "rolling_cutoff": rolling_end,
         "method": stored.get("method"),
         "strategies": ranked,
     }

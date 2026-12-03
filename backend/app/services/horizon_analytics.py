@@ -33,7 +33,7 @@ OVERLAP_BUCKETS = (("1 个策略", 1, 1), ("2 个策略", 2, 2), ("3-4 个策略
 ORIGINS = ("live", "late", "replay", "legacy")
 # 策略画像「回放已平仓」：信号日 >= 锚点往前 365 个自然日（含锚点当天）。
 # 与 rolling_r12.month_manifest 的 window_start = cutoff - 365 天同一长度，按信号日而不是平仓日。
-# 研究回测 quality.R12 是上线快照里的固定阶段，样本和名额不同，数字不必相等。
+# 策略卡「滚动研究·近12个月」是每月重算；上线快照在 quality.adoption。两者和本块已平仓样本不同，数字不必相等。
 PORTRAIT_CLOSED_WINDOW_DAYS = 365
 
 # 平铺结果缓存：见 trades() 的说明。30s 与复盘页 benchmark 的「空闲 31 秒让缓存过期」口径一致。
@@ -249,7 +249,7 @@ def portrait_realized_12m(rows: Iterable[dict[str, Any]], horizon: str, *, today
             "策略画像「回放已平仓」用 by_strategy：信号日落在锚点往前 365 个自然日内（含锚点当天）的已平仓，含回放/旧文件。"
             "该窗口内 by_origin.live.n>0 时，画像改读 by_strategy_live（只含实盘）。"
             "锚点是本次请求的 today（缺省为当天自然日）。与 rolling_r12 的 window_start=cutoff-365 天同一长度，按信号日。"
-            "研究回测 quality.R12 是上线时的固定阶段快照，引擎名额和重建路径不同，数字不必相等。"
+            "策略卡「滚动研究·近12个月」是每月重算；上线快照在 quality.adoption。两者与本块已平仓样本的引擎名额和路径不同，数字不必相等。"
         ),
         "by_origin": {o: stats(r for r in windowed if r["origin"] == o) for o in ORIGINS},
         "by_strategy": _by_strategy(windowed),
