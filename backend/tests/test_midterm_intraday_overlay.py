@@ -46,6 +46,9 @@ def test_overlay_marks_holding_with_live_return(monkeypatch, calendar_says):
     assert p["entry_price"] == 10.0
     assert p["mark_price"] == 10.5
     assert p["ret"] == 5.0          # 10.5 / 10.0 - 1，浮盈不扣成本（与日K结算同口径）
+    # 快照没有最高/最低价时不拿现价冒充路径极值
+    assert p["max_return"] is None
+    assert p["min_return"] is None
     assert docs[0]["status"] == "holding"
     assert docs[0]["avg_ret"] == 5.0
 
@@ -63,6 +66,25 @@ def test_overlay_skips_limit_up_open(monkeypatch, calendar_says):
     assert p["status"] == "skipped"
     assert p["cancel_code"] == "limit_up_open"
     assert p["intraday"] is True
+    assert p["max_return"] is None
+    assert p["min_return"] is None
+
+
+def test_overlay_holding_uses_quote_high_low_without_cost(monkeypatch, calendar_says):
+    """盘中持有：最高浮盈/浮亏相对开盘价，不扣成本；与浮动收益同一口径。"""
+    calendar_says("2026-11-11")
+    monkeypatch.setattr(ms, "_intraday_quotes", lambda codes: {
+        "600000": {"open": 10.0, "price": 10.5, "pre_close": 9.8, "high": 10.8, "low": 9.9},
+    })
+    docs = [_doc("2026-11-10")]
+
+    ms._intraday_overlay(object(), docs, now=_now())
+
+    p = docs[0]["picks"][0]
+    assert p["status"] == "holding"
+    assert p["ret"] == 5.0
+    assert p["max_return"] == 8.0   # 10.8 / 10 - 1
+    assert p["min_return"] == -1.0  # 9.9 / 10 - 1
 
 
 def test_overlay_ignores_non_entry_day(monkeypatch, calendar_says):

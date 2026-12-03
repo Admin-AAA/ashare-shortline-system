@@ -20,6 +20,7 @@ import { fmtPrice } from "../components/Shared";
 import { bucketLabel, exitReasonLabel, formatApiDateTime, isOutcomeSettled, outcomeLabel, outcomeTone, setupLabel, BUCKET_LABELS } from "../utils/display";
 import { ruleKeyLevelLabels, rulesMentionKeyLevel } from "../utils/ruleKeyLevels";
 import { cancelObservationText, collectUnsettledIds, executionDecisionCode, historyExecutedReturn, holdingDecisionPresentation, isPlaceholderEntryRule } from "../utils/executionConfirmation";
+import { formatExcursionPct, reviewExcursion, reviewPathStatus } from "../utils/reviewExcursion";
 
 const CONFIRMATION_RETRY_MAX_ATTEMPTS = 5;
 const CONFIRMATION_RETRY_BASE_MS = 2_000;
@@ -548,6 +549,8 @@ export function HistoryPage() {
                 <th style={thStyle}>执行规则</th>
                 <th style={thStyle}>结果</th>
                 <th style={{ ...thStyle, textAlign: "right" }}>收益</th>
+                <th style={{ ...thStyle, textAlign: "right" }} title="入场成交价到卖出日（持有中到最新日K）的最高价。与本行收益同一入场价，不再另扣税费。待买入、取消、没买进不显示。">最高浮盈</th>
+                <th style={{ ...thStyle, textAlign: "right" }} title="同一窗口内的最低价。缺行情时留空。">最高浮亏</th>
                 <th style={{ ...thStyle, textAlign: "right", minWidth: 128 }}>退出/持仓</th>
                 <th style={{ ...thStyle, width: 44 }} aria-hidden />
               </tr>
@@ -568,6 +571,14 @@ export function HistoryPage() {
                 // 只有真实成交且已结算的记录才有收益；missed 永远显示未成交。
                 // provisional 尚不可实现，继续使用实时浮盈。
                 const ret = historyExecutedReturn(o);
+                const path = reviewPathStatus({
+                  entryTriggered: o?.entry_triggered,
+                  outcomeLabel: o?.outcome_label,
+                  exitDate: o?.exit_date,
+                });
+                const excursion = reviewExcursion(path, o?.max_return, o?.min_return);
+                const excursionColor = (value: number | null) =>
+                  value == null ? "var(--muted)" : value > 0 ? "var(--market-up)" : value < 0 ? "var(--market-down)" : "var(--text)";
                 // 盈亏口径：executed_return 基于策略声明的实际入场方式。推荐价
                 // (recommend_price)是信号日参考价，不是用户真实成本——
                 // 跳空低开时两者背离会让用户误以为「按推荐价算亏了」，故此处只展示真实口径，
@@ -840,6 +851,20 @@ export function HistoryPage() {
                           )}
                         </div>
                       </td>
+                      {([excursion.favorable, excursion.adverse] as const).map((value, index) => (
+                        <td
+                          key={index === 0 ? "mfe" : "mae"}
+                          style={{
+                            ...tdStyle,
+                            textAlign: "right",
+                            fontFamily: "var(--font-mono)",
+                            whiteSpace: "nowrap",
+                            color: excursionColor(value),
+                          }}
+                        >
+                          {formatExcursionPct(value) ?? "—"}
+                        </td>
+                      ))}
                       <td
                         style={{
                           ...tdStyle,
@@ -864,7 +889,7 @@ export function HistoryPage() {
                     </tr>
                     {expandedId === it.recommendation_id && (
                       <tr>
-                        <td colSpan={10} style={{ padding: 0, borderBottom: "1px solid var(--border)" }}>
+                        <td colSpan={12} style={{ padding: 0, borderBottom: "1px solid var(--border)" }}>
                           {detailLoadingId === it.recommendation_id ? (
                             <div style={detailStateStyle}>
                               <Loader2 size={16} className="spin" /> 加载完整决策详情…
