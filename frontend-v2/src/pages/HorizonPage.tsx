@@ -6,6 +6,7 @@ import { EmptyState, ErrorPage, PageSkeleton } from "../components/StateViews";
 import { useApi } from "../app/useApi";
 import "../styles/horizon.css";
 import { QualityChip, QualityStrip, type RealizedStats } from "../components/StrategyQuality";
+import { hs300R12Display, phaseSegmentLabel, recentSectionTitle } from "../utils/qualityLabels";
 import { RunPanel, PickDrawer, PickStatusLine } from "./HorizonExtras";
 import { EquityCurve } from "../components/EquityCurve";
 import { classifyHorizon } from "../utils/equityCurve";
@@ -165,13 +166,14 @@ function StrategyCard({ s, rz, horizon }: { s: HorizonStrategy; rz: Realized; ho
   const m = s.metrics.recent_12m ?? {};
   const ex = m as HorizonMetrics & { excess?: number; bench?: number };
   const allPh = s.metrics.phases ?? {};
-  const phases = Object.entries(allPh).filter(([k]) => !k.startsWith("N3")).map(([k, v]) => [k.startsWith("R12") ? "近12个月" : k, v] as [string, HorizonMetrics])
-    .reverse(); // 倒序：近12个月在最上，2019 在最下（接口按时间正序返回）
+  const phases = Object.entries(allPh).filter(([k]) => !k.startsWith("N3")).map(([k, v]) => [phaseSegmentLabel(k), v] as [string, HorizonMetrics])
+    .reverse(); // 倒序：最近一段在最上，2019 在最下（接口按时间正序返回）
   const n3 = Object.entries(allPh).find(([k]) => k.startsWith("N3"))?.[1];
   const maxAbs = Math.max(1, ...phases.map(([, p]) => Math.abs(p.avg ?? 0)));
   void 0;
   const positive = phases.filter(([, p]) => (p.avg ?? 0) > 0).length;
-  const hs = { r12: s.metrics.quality?.R12?.excess_hs300, n3: s.metrics.quality?.N3?.excess_hs300 };
+  const hsR12 = hs300R12Display(s.metrics.quality);
+  const hsN3 = s.metrics.quality?.N3?.excess_hs300;
   return (
     <article className="panel hz-card">
       <header className="hz-card__head">
@@ -188,7 +190,7 @@ function StrategyCard({ s, rz, horizon }: { s: HorizonStrategy; rz: Realized; ho
       </header>
       <QualityStrip quality={s.metrics.quality} realized={rz.of(s.id)} realizedKind={rz.kind} realizedWindow={rz.window} />
       <p className="hz-summary">{s.summary}</p>
-      <div className="hz-card__sec">最近 12 个月{s.metrics.window ? <span className="hz-muted"> · {s.metrics.window}</span> : null}</div>
+      <div className="hz-card__sec">{recentSectionTitle(s)}{s.metrics.window ? <span className="hz-muted"> · {s.metrics.window}</span> : null}</div>
       <div className="hz-metrics">
         <Kpi label="笔数" value={m.n != null ? String(Math.round(m.n)) : "—"} />
         <Kpi label="胜率" value={m.win != null ? `${m.win.toFixed(1)}%` : "—"} />
@@ -197,10 +199,10 @@ function StrategyCard({ s, rz, horizon }: { s: HorizonStrategy; rz: Realized; ho
         <Kpi label="组合收益" value={pct(m.tot, 1)} cls={pnl(m.tot)} />
         <Kpi label="最大回撤" value={m.mdd != null ? `${m.mdd.toFixed(1)}%` : "—"} />
         {ex.excess != null && <Kpi label="每笔超额（对比全市场等权）" value={pct(ex.excess)} cls={pnl(ex.excess)} title="每笔收益减同一持有期全市场等权指数（EWALL.A）涨幅，按笔平均；基准与策略结算同扣成本。看的是选股是否跑赢「随便买一篮子」。" />}
-        {hs.r12 != null && <Kpi label="比沪深300多赚·近12个月" value={pct(hs.r12)} cls={pnl(hs.r12)} title={HS300_HINT} />}
-        {hs.n3 != null && <Kpi label="比沪深300多赚·近3年" value={pct(hs.n3)} cls={pnl(hs.n3)} title={HS300_HINT} />}
+        {hsR12 && <Kpi label={hsR12.label} value={pct(hsR12.value)} cls={pnl(hsR12.value)} title={HS300_HINT + (hsR12.label.includes("上线快照") ? " 滚动窗口没有重算这项，数字是上线快照。" : "")} />}
+        {hsN3 != null && <Kpi label="比沪深300多赚·上线快照近3年" value={pct(hsN3)} cls={pnl(hsN3)} title={HS300_HINT} />}
       </div>
-      {(hs.r12 != null || hs.n3 != null) && <div className="hz-muted" style={{ fontSize: "var(--text-xs)", marginTop: 4 }}>
+      {(hsR12 || hsN3 != null) && <div className="hz-muted" style={{ fontSize: "var(--text-xs)", marginTop: 4 }}>
         「每笔超额」对比的是全市场等权指数（EWALL.A，扣成本），是达标判定用的口径；「比沪深300多赚」是指数对照，没扣小盘风格，小盘股行情好时会偏大，只展示、不参与判定。</div>}
       <ReturnSourceBlock quality={s.metrics.quality} />
       {phases.length > 0 && (
@@ -211,7 +213,7 @@ function StrategyCard({ s, rz, horizon }: { s: HorizonStrategy; rz: Realized; ho
               const v = p.avg ?? 0;
               const w = (Math.abs(v) / maxAbs) * 50;
               return (
-                <div key={k} className="hz-bar" title={`${k}\n笔数 ${p.n ?? "—"} · 胜率 ${p.win ?? "—"}% · PF ${p.pf ?? "—"}\n组合 ${pct(p.tot, 1)} · 回撤 ${p.mdd ?? "—"}%`}>
+                <div key={k} className="hz-bar" title={`${k.startsWith("上线分段") ? "上线研究分段，不是每月滚动窗口\n" : ""}${k}\n笔数 ${p.n ?? "—"} · 胜率 ${p.win ?? "—"}% · PF ${p.pf ?? "—"}\n组合 ${pct(p.tot, 1)} · 回撤 ${p.mdd ?? "—"}%`}>
                   <span className="hz-bar__k">{k.replace(/^[A-Z]\d+\s*/, "").replace("2023-04~2023-12", "2023-04~12")}</span>
                   <span className="hz-bar__track"><span className={`hz-bar__fill ${v >= 0 ? "pos" : "neg"}`} style={v >= 0 ? { left: "50%", width: `${w}%` } : { right: "50%", width: `${w}%` }} /></span>
                   <span className={`hz-bar__v ${pnl(v)}`}>{pct(p.avg)}</span>

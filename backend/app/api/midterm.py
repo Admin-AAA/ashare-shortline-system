@@ -397,14 +397,16 @@ def _detail(db, horizon, strategy_id, signal_date, code, before, after):
 def _rolling_metrics_into(rows: list[dict[str, Any]]) -> int | None:
     """把滚动重算（rolling_r12_latest.json，每月 22:30 自动重算）的近 12 个月数字覆盖进策略行。
 
-    覆盖 recent_12m（n/avg/win/pf/tot/mdd）与 metrics.window；窗口标签换成本次滚动窗口。
-    卡片的 phases / quality / note 仍是回测研究快照（历史分段只在回测里有）。
+    覆盖 recent_12m（n/avg/win/pf/tot/mdd/median/trim_both5）与 metrics.window，
+    并覆盖画像条实际渲染的 quality.R12（均值/中位数/笔数与稳健/彩票标签）。
+    上线当时的 R12 留在 quality.adoption。phases / N3 / pass / note 仍是上线研究快照
+    （历史分段和上线标准只在那份回测里有）。
     滚动里没有的策略（本月刚上线、还没跑过月度重算）保留快照数字并标 snapshot_fallback。
     返回排序用的过期阈值（滚动数据源 45 天），没有滚动数据返回 None（用缺省 21 天）。
     """
     import datetime as _rdt
 
-    from app.services.rolling_r12 import ROLLING_STALE_DAYS, recent_12m_rows
+    from app.services.rolling_r12 import ROLLING_STALE_DAYS, apply_rolling_quality, recent_12m_rows
 
     got = recent_12m_rows()
     if got is None:
@@ -417,7 +419,7 @@ def _rolling_metrics_into(rows: list[dict[str, Any]]) -> int | None:
         m = r.get("metrics") or {}
         snap = m.get("recent_12m") or {}
         # 滚动窗口里 0 笔（低频策略近 12 个月没信号）时保留快照数字排序，并标 low_activity 提示；
-        # 快照本身也没有数字（刚上线/无回测）才显示滚动 0 笔行。
+        # 快照本身也没有数字（刚上线/无回测）才显示滚动 0 笔行。画像条同样留在上线快照。
         if v is None or (not v.get("n") and snap.get("n")):
             r["snapshot_fallback"] = True
             if v is not None and not v.get("n"):
@@ -425,6 +427,7 @@ def _rolling_metrics_into(rows: list[dict[str, Any]]) -> int | None:
             continue
         m["recent_12m"] = v
         m["window"] = window_label
+        apply_rolling_quality(m.get("quality"), v, window_label, series="rolling_research", stale=stale)
         if stale:
             m.setdefault("_rolling_stale", True)
         r["rolling_cutoff"] = cutoff

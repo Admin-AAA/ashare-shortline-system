@@ -633,11 +633,134 @@ def load_latest() -> dict[str, Any] | None:
 ROLLING_STALE_DAYS = 45  # 滚动重算每月第一个交易日 22:30 跑，超 45 天没更新才算「数据过期」
 
 
+# 与 scripts/midterm/s282_quality.py 的 §285 标签原文一致。画像条只改展示，不改上线判定。
+LABEL_ROBUST = "稳健型：多数交易都赚一点"
+LABEL_LOTTERY = "彩票型：靠少数暴涨，多数时候原地踏步"
+
+
+def _card_row(v: dict[str, Any]) -> dict[str, Any]:
+    """trade_stats 一行 → 策略卡用的近 12 个月字段。trim5_avg 是两头各去 5% 后的均值。"""
+    return {
+        "n": v.get("n"), "avg": v.get("avg"), "win": v.get("win_rate"), "pf": v.get("pf"),
+        "tot": v.get("tot"), "mdd": v.get("mdd"), "verdict": v.get("verdict"),
+        "open": v.get("open"), "median": v.get("median"), "trim_both5": v.get("trim5_avg"),
+    }
+
+
+def _as_float(v: Any) -> float | None:
+    if isinstance(v, bool) or v is None:
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if f == f else None
+
+
+def pair_is_robust(median: Any, trim_both5: Any) -> bool | None:
+    """§285：两头各去 5% 后的均值 > 0 且中位数 > 0 才是这一窗的稳健。缺任一数字则无法判定。"""
+    med, trim = _as_float(median), _as_float(trim_both5)
+    if med is None or trim is None:
+        return None
+    return trim > 0 and med > 0
+
+
+def window_is_robust(window: dict[str, Any] | None) -> bool | None:
+    """一窗是否稳健。有中位数和去极值均值时按数字重算；否则用文件里已写的 robust。"""
+    if not isinstance(window, dict):
+        return None
+    judged = pair_is_robust(window.get("median"), window.get("trim_both5"))
+    if judged is not None:
+        return judged
+    flag = window.get("robust")
+    return flag if isinstance(flag, bool) else None
+
+
+def apply_rolling_quality(quality: dict[str, Any] | None, row: dict[str, Any] | None, window_label: str, *,
+                          series: str, stale: bool = False) -> bool:
+    """用滚动近 12 个月覆盖 quality.R12 的展示数字，并按 §285 重算稳健/彩票标签。
+
+    上线当时的 R12 与标签原样留在 quality.adoption。pass / fail / N3 / 历史分段不动
+    （那是上线标准，不是当前窗口）。滚动没有重算的字段（单边去极值、前 10 笔占比、连亏、沪深300）
+    不留在 R12 上，避免和滚动数字拼在同一格里。
+    series='rolling_research' 是中长线生产代码重放；'rolling_short' 是短线回放段加实盘段。
+    返回是否覆盖成功。
+    """
+    if not isinstance(quality, dict) or not isinstance(row, dict) or not row.get("n"):
+        return False
+    if row.get("verdict") in ("error", "unavailable"):
+        return False
+    r12 = quality.get("R12")
+    if not isinstance(r12, dict):
+        return False
+    if "adoption" not in quality:
+        quality["adoption"] = {
+            "label": quality.get("label"),
+            "R12": dict(r12),
+            "source": "go_live_snapshot",
+        }
+    r_robust = pair_is_robust(row.get("median"), row.get("trim_both5"))
+    med = _as_float(row.get("median"))
+    if r_robust is None and med is not None and med <= 0:
+        r_robust = False
+    fresh: dict[str, Any] = {
+        "n": row.get("n"),
+        "avg": row.get("avg"),
+        "median": row.get("median"),
+        "trim_both5": row.get("trim_both5"),
+        "pf": row.get("pf"),
+        "mdd": row.get("mdd"),
+        "win": row.get("win"),
+        "source": "rolling",
+        "series": series,
+        "window": window_label,
+    }
+    if r_robust is not None:
+        fresh["robust"] = r_robust
+        fresh["label"] = LABEL_ROBUST if r_robust else LABEL_LOTTERY
+    if stale:
+        fresh["stale"] = True
+    quality["R12"] = fresh
+    n3_robust = window_is_robust(quality.get("N3") if isinstance(quality.get("N3"), dict) else None)
+    if r_robust is not None and n3_robust is not None:
+        quality["label"] = LABEL_ROBUST if r_robust and n3_robust else LABEL_LOTTERY
+        quality["label_basis"] = "rolling_r12"
+    elif r_robust is False and str(quality.get("label") or "").startswith("稳健"):
+        quality["label"] = LABEL_LOTTERY
+        quality["label_basis"] = "rolling_r12"
+    return True
+
+
+def overlay_listed_qualities(rows: list[dict[str, Any]], *, id_key: str = "skill_id",
+                             series: str = "rolling_short") -> int:
+    """短线策略清单：把滚动近 12 个月写进每行的 quality。没有滚动文件、或该策略滚动为 0 笔而快照有样本时不动。
+
+    返回覆盖了几条。
+    """
+    got = recent_12m_rows()
+    if got is None:
+        return 0
+    cutoff, window_label, by_sid = got
+    stale = (_dt.date.today() - _dt.date.fromisoformat(cutoff)).days > ROLLING_STALE_DAYS if cutoff else False
+    n_done = 0
+    for row in rows:
+        quality = row.get("quality")
+        r12 = quality.get("R12") if isinstance(quality, dict) else None
+        snap_n = r12.get("n") if isinstance(r12, dict) else None
+        v = by_sid.get(str(row.get(id_key)))
+        if v is None or (not v.get("n") and snap_n):
+            continue
+        if apply_rolling_quality(quality, v, window_label, series=series, stale=stale):
+            row["rolling_cutoff"] = cutoff
+            n_done += 1
+    return n_done
+
+
 def recent_12m_rows() -> tuple[str, str, dict[str, dict[str, Any]]] | None:
-    """策略页排序用的近 12 个月口径（rolling_r12_latest.json，每月 22:30 自动重算）。
+    """策略页排序与画像条用的近 12 个月口径（rolling_r12_latest.json，每月 22:30 自动重算）。
 
     返回 (cutoff, window 标签, {strategy_id: 指标行})；没有滚动结果返回 None。
-    指标行 n/avg/win_rate/pf/tot/mdd 由 trade_stats 产出，短线/中长线同构；
+    指标行 n/avg/win/pf/tot/mdd/median/trim_both5 由 trade_stats 产出，短线/中长线同构；
     verdict=error/unavailable 的策略同样返回（n=0），由调用方决定是否退回快照。
     """
     d = load_latest()
@@ -648,11 +771,7 @@ def recent_12m_rows() -> tuple[str, str, dict[str, dict[str, Any]]] | None:
     window_label = f"{str(ws.get('signal_start') or '')[:10]}~{cutoff}"
     rows: dict[str, dict[str, Any]] = {}
     for sid, v in (d.get("midlong") or {}).items():
-        rows[sid] = {"n": v.get("n"), "avg": v.get("avg"), "win": v.get("win_rate"), "pf": v.get("pf"),
-                     "tot": v.get("tot"), "mdd": v.get("mdd"), "verdict": v.get("verdict"),
-                     "open": v.get("open")}
+        rows[sid] = _card_row(v)
     for sid, v in ((d.get("short") or {}).get("strategies") or {}).items():
-        rows[sid] = {"n": v.get("n"), "avg": v.get("avg"), "win": v.get("win_rate"), "pf": v.get("pf"),
-                     "tot": v.get("tot"), "mdd": v.get("mdd"), "verdict": v.get("verdict"),
-                     "open": v.get("open")}
+        rows[sid] = _card_row(v)
     return cutoff, window_label, rows

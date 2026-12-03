@@ -3058,6 +3058,10 @@ export interface StandaloneStrategyMetrics {
   status: "positive" | "watch" | "pending" | "no_data" | string;
   last_12m?: StandaloneWindowMetrics;
   recent?: StandaloneWindowMetrics;
+  /** 近12个月滚动窗口没有样本，last_12m 仍是上线快照 */
+  snapshot_fallback?: boolean;
+  rolling_n_zero?: boolean;
+  rolling_cutoff?: string;
   tuned_filter_emulated?: boolean;
   /** 综合分（后端 strategy_rank.py，口径 A，仅短线周期内比较）；沉底策略 rank_score/rank 为空 */
   rank_score?: number | null;
@@ -3069,6 +3073,9 @@ export interface StandaloneStrategyMetrics {
 export interface StandaloneMetricsResponse {
   generated_at: string | null;
   window: { start: string; end: string; recent_start: string } | null;
+  /** 月度滚动近12个月的信号窗口；没有滚动文件时为空。last_12m 用的是这个窗口，不是 window。 */
+  rolling_window?: string | null;
+  rolling_cutoff?: string | null;
   method: string | null;
   strategies: StandaloneStrategyMetrics[];
 }
