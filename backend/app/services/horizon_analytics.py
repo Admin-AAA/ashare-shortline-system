@@ -27,6 +27,7 @@ from app.services.return_quality import quality_metrics
 _PICK_FIELDS = (
     "code", "name", "status", "entry_date", "entry_price", "exit_date", "exit_price", "mark_date", "mark_price",
     "ret", "days", "exit_delayed_days", "cancel_code", "cancel_reason", "selection_rank", "rule_score",
+    "max_return", "min_return",
     "rule_score_label", "selection_reason", "ret_includes_cost",
 )
 TOP_K = (1, 3, 5, 10)

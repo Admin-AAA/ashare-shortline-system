@@ -8,6 +8,7 @@ import { strategyShortName } from "../ui/strategyRules";
 import { QualityChip, ShortStrip, type StrategyQuality } from "../components/StrategyQuality";
 import { EmptyState, ErrorPage, PageSkeleton } from "../components/StateViews";
 import { EquityCurve } from "../components/EquityCurve";
+import { reviewExcursion, reviewPathStatus } from "../utils/reviewExcursion";
 
 /** 复盘 · 按批次（默认视图）
  * 数据：GET /api/recommendations/history（含 execution_state / cancel_observation / outcome / summary.cancel_observation）。
@@ -200,8 +201,9 @@ export function BatchReviewPage() {
               <span className="small muted">胜率</span><b className="num">{settled.length ? `${Math.round((wins / settled.length) * 100)}%` : "—"}</b>
             </div>
             {isOpen && (
+              <div style={{ overflowX: "auto" }}>
               <table className="tbl">
-                <thead><tr><th /><th>股票</th><th>命中策略 / 买点</th><th>推荐原因</th><th className="n">评分</th><th>执行状态</th><th>取消 / 卖出原因</th><th className="n">持有</th><th className="n">收益（含成本）</th></tr></thead>
+                <thead><tr><th /><th>股票</th><th>命中策略 / 买点</th><th>推荐原因</th><th className="n">评分</th><th>执行状态</th><th>取消 / 卖出原因</th><th className="n">持有</th><th className="n">收益（含成本）</th><th className="n" title="入场成交价到卖出日（持有中到最新日K）的最高价。与本行收益同一入场价，不再另扣税费。待买入、取消、没买进不显示。">最高浮盈</th><th className="n" title="同一窗口内的最低价。缺行情时留空。">最高浮亏</th></tr></thead>
                 <tbody>
                   {b.view.map((it) => {
                     const s = statusOf(it);
@@ -209,6 +211,13 @@ export function BatchReviewPage() {
                     const hyp = it.cancel_observation?.horizons?.["5d"]?.net_return_pct ?? null;
                     const reasons = (it.rationale ?? "").split(/[；;]/).map((x) => x.trim()).filter(Boolean);
                     const exp = openStock === it.recommendation_id;
+                    const path = reviewPathStatus({
+                      entryTriggered: it.outcome?.entry_triggered,
+                      outcomeLabel: it.outcome?.outcome_label,
+                      exitDate: it.outcome?.exit_date,
+                      tradeStatus: s.key,
+                    });
+                    const excursion = reviewExcursion(path, it.outcome?.max_return, it.outcome?.min_return);
                     return (
                       <Fragment key={it.recommendation_id}>
                         <tr className={gray ? "row--muted" : ""} onClick={() => setOpenStock(exp ? null : it.recommendation_id)} style={{ cursor: "pointer" }}>
@@ -223,13 +232,16 @@ export function BatchReviewPage() {
                           <td className="n">
                             {s.key === "closed" || s.key === "holding" ? pct(it.outcome?.executed_return) : gray ? <span className="hyp">{pct(hyp)} <span className="tag tag--gray">假设·T+5</span></span> : <span className="muted">—</span>}
                           </td>
+                          <td className="n" style={{ whiteSpace: "nowrap" }}>{pct(excursion.favorable)}</td>
+                          <td className="n" style={{ whiteSpace: "nowrap" }}>{pct(excursion.adverse)}</td>
                         </tr>
-                        {exp && <tr className="row--exp"><td /><td colSpan={8}><StockHits id={it.recommendation_id} /></td></tr>}
+                        {exp && <tr className="row--exp"><td /><td colSpan={10}><StockHits id={it.recommendation_id} /></td></tr>}
                       </Fragment>
                     );
                   })}
                 </tbody>
               </table>
+              </div>
             )}
           </div>
         );

@@ -3791,7 +3791,7 @@ _PREFETCH_LOCK = threading.Lock()
 _LIVE_MAX_AGE = 600.0
 _LIVE_MAX_ENTRIES = 20000
 _BAR_SQL = (
-    "SELECT k.trade_date, k.open, k.high, k.close, k.pct_chg, l.up_limit, l.down_limit FROM daily_kbars k "
+    "SELECT k.trade_date, k.open, k.high, k.low, k.close, k.pct_chg, l.up_limit, l.down_limit FROM daily_kbars k "
     "LEFT JOIN stk_limits l ON l.code=k.code AND l.trade_date=k.trade_date "
 )
 
@@ -3882,10 +3882,10 @@ def prefetch_realized(db, batches: list[tuple[str, str, list[str]]]) -> None:
             rows = db.execute(
                 text(
                     "SELECT p.code AS _code, p.sd AS _sd, p.hold AS _hold, "
-                    "k.trade_date, k.open, k.high, k.close, k.pct_chg, l.up_limit, l.down_limit "
+                    "k.trade_date, k.open, k.high, k.low, k.close, k.pct_chg, l.up_limit, l.down_limit "
                     "FROM (" + values_sql + ") p "
                     "JOIN LATERAL ("
-                    "  SELECT kk.trade_date, kk.open, kk.high, kk.close, kk.pct_chg, kk.code "
+                    "  SELECT kk.trade_date, kk.open, kk.high, kk.low, kk.close, kk.pct_chg, kk.code "
                     "  FROM daily_kbars kk "
                     "  WHERE kk.code = p.code AND kk.trade_date > p.sd AND kk.close > 0 "
                     f"  ORDER BY kk.trade_date LIMIT {max_bars}"
@@ -3938,27 +3938,97 @@ def _realize_query(db, code: str, signal_date: str, hold: int) -> dict[str, Any]
     return _realize_rows(rows, hold)
 
 
+def _positive_price(bar: Any, name: str) -> float | None:
+    """日K价格只接受正数。0 是停牌占位或字段缺失，不能当成最低价算出 -100%。"""
+    raw = getattr(bar, name, None)
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if value <= 0 or value != value:
+        return None
+    return value
+
+
+def _gross_excursions(rows: list[Any], end_inclusive: int) -> tuple[float | None, float | None]:
+    """入场开盘到 end_inclusive（含）的最高价 / 最低价，相对入场开盘的涨跌幅（小数，未扣成本）。
+
+    折算与 _realize_rows 的收益同一条 pct_chg 链：除权日用涨跌幅，不用跳变后的裸价格。
+    某一侧没有正数高低价时该侧为 None，不用收盘价或 0 填。卖出日之后的 bar 不计入。
+    """
+    if not rows or end_inclusive < 0:
+        return None, None
+    entry_open = _positive_price(rows[0], "open")
+    entry_close = _positive_price(rows[0], "close")
+    if entry_open is None or entry_close is None:
+        return None, None
+    entry_ratio = entry_open / entry_close
+    tri = 1.0
+    best_high: float | None = None
+    best_low: float | None = None
+    last = min(end_inclusive, len(rows) - 1)
+    for i, bar in enumerate(rows[: last + 1]):
+        if i > 0:
+            try:
+                pct = float(getattr(bar, "pct_chg", None) or 0)
+            except (TypeError, ValueError):
+                pct = 0.0
+            tri *= 1 + pct / 100.0
+        close = _positive_price(bar, "close")
+        if close is None:
+            continue
+        high = _positive_price(bar, "high")
+        low = _positive_price(bar, "low")
+        if high is not None:
+            ret = (high / close * tri) / entry_ratio - 1
+            best_high = ret if best_high is None else max(best_high, ret)
+        if low is not None:
+            ret = (low / close * tri) / entry_ratio - 1
+            best_low = ret if best_low is None else min(best_low, ret)
+    return best_high, best_low
+
+
+def _excursion_pct(gross: float | None, *, deduct_cost: bool) -> float | None:
+    """与同行 ret 同一扣费：已平仓减往返成本，持有中不扣。缺价格保持 None。"""
+    if gross is None:
+        return None
+    net = gross - (MIDTERM_ROUND_TRIP_COST if deduct_cost else 0.0)
+    return round(net * 100, 2)
+
+
 def _realize_rows(rows: list[Any], hold: int) -> dict[str, Any]:
-    """结算规则本体（单查 / 批量共用）：rows 为信号日之后、close>0、按日期升序的前 hold+11 根日K。"""
+    """结算规则本体（单查 / 批量共用）：rows 为信号日之后、close>0、按日期升序的前 hold+11 根日K。
+
+    max_return / min_return 是持有期最高浮盈 / 最高浮亏（相对入场开盘价）。
+    已平仓扣与 ret 相同的往返成本，窗口止于实际卖出日（含当日高低价，跌停顺延则含顺延日）；
+    持有中不扣成本，窗口止于最新一根日K。待买入、开盘涨停取消不给这两个数。
+    """
     if not rows or not rows[0].open:
-        return {"status": "pending"}
+        return {"status": "pending", "max_return": None, "min_return": None}
     e = rows[0]
     if e.up_limit and e.open >= e.up_limit - 0.005:
         return {"status": "skipped", "entry_date": e.trade_date, "reason": "开盘涨停买不进",
-                "cancel_code": "limit_up_open", "entry_open": e.open}
+                "cancel_code": "limit_up_open", "entry_open": e.open,
+                "max_return": None, "min_return": None}
     tri = 1.0
     for i, r in enumerate(rows):
         if i > 0:
             tri *= 1 + (r.pct_chg or 0) / 100
         if i >= hold and not (r.down_limit and r.high <= r.down_limit + 0.005):
             ret = (r.open / r.close * tri) / (e.open / e.close) - 1 - MIDTERM_ROUND_TRIP_COST
+            favorable, adverse = _gross_excursions(rows, i)
             return {"status": "closed", "entry_date": e.trade_date, "exit_date": r.trade_date,
                     "ret": round(ret * 100, 2), "days": i, "entry_price": e.open, "exit_price": r.open,
-                    "exit_delayed_days": i - hold}
+                    "exit_delayed_days": i - hold,
+                    "max_return": _excursion_pct(favorable, deduct_cost=True),
+                    "min_return": _excursion_pct(adverse, deduct_cost=True)}
     last = rows[-1]
     ret = tri / (e.open / e.close) - 1
+    favorable, adverse = _gross_excursions(rows, len(rows) - 1)
     return {"status": "holding", "entry_date": e.trade_date, "mark_date": last.trade_date,
-            "ret": round(ret * 100, 2), "days": len(rows) - 1, "entry_price": e.open, "mark_price": last.close}
+            "ret": round(ret * 100, 2), "days": len(rows) - 1, "entry_price": e.open, "mark_price": last.close,
+            "max_return": _excursion_pct(favorable, deduct_cost=False),
+            "min_return": _excursion_pct(adverse, deduct_cost=False)}
 
 
 # 统一 rule_score：各策略自己的排序指标（原单位，见 label / better），selection_reason 为中文入选依据。
@@ -4665,11 +4735,17 @@ def _intraday_overlay(db, docs: list[dict[str, Any]], now: _dt.datetime | None =
         band = 0.2 if p["code"].startswith(("300", "301", "688", "689")) else 0.1
         if o >= pre * (1 + band) - 0.005:  # 一字涨停买不进，与 _realize_rows 同口径
             p.update({"status": "skipped", "entry_date": today_s, "reason": "开盘涨停买不进",
-                      "cancel_code": "limit_up_open", "entry_open": round(o, 2), "intraday": True})
+                      "cancel_code": "limit_up_open", "entry_open": round(o, 2), "intraday": True,
+                      "max_return": None, "min_return": None})
         elif price > 0:
+            # 浮盈相对开盘价、不扣成本，与 ret 相同。快照没有最高/最低价就不填，不用现价代替。
+            high = float(q.get("high") or 0)
+            low = float(q.get("low") or 0)
             p.update({"status": "holding", "entry_date": today_s, "entry_price": round(o, 2),
                       "mark_date": today_s, "mark_price": round(price, 2), "days": 0,
-                      "ret": round((price / o - 1) * 100, 2), "intraday": True})
+                      "ret": round((price / o - 1) * 100, 2), "intraday": True,
+                      "max_return": round((high / o - 1) * 100, 2) if high > 0 else None,
+                      "min_return": round((low / o - 1) * 100, 2) if low > 0 else None})
         else:
             continue
         touched.add(id(d))

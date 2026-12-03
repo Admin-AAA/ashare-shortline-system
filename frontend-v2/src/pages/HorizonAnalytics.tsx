@@ -6,6 +6,7 @@ import { LIVE_REPLAY_WINDOW_CAVEAT, liveClosedCoverageCopy } from "../utils/live
 import "../styles/horizon.css";
 import { PickDrawer, PickStatusLine } from "./HorizonExtras";
 import { OverlapPortfolioSection } from "./HorizonOverlap";
+import { reviewExcursion, reviewPathStatus } from "../utils/reviewExcursion";
 
 /** 中线 / 长线的「诊断 / 研究」「持仓 / 待卖」「交易明细」「运行记录」四页。
  * 数据全部来自 /api/horizons/{h}/metrics|trades|runs，口径与「按批次复盘」一致：
@@ -178,8 +179,13 @@ function TradeTable({ rows, horizon, mode }: { rows: HorizonTrade[]; horizon: H;
         <thead><tr>
           <th>信号日</th><th>策略</th><th>代码</th><th>名称</th><th>来源</th><th>状态</th><th>买入</th>
           <th>{mode === "positions" ? "最新估值" : "卖出 / 估值"}</th><th className="r">{mode === "positions" ? "已持 / 持有期" : "天数"}</th><th className="r">收益</th>
+          <th className="r" title="入场开盘到卖出日（持有中到最新行情）的最高价。已平仓与本行收益同扣往返成本，持有中不扣。待买入、开盘涨停取消不显示。">最高浮盈</th>
+          <th className="r" title="同一窗口内的最低价。缺最低价时留空。">最高浮亏</th>
         </tr></thead>
-        <tbody>{rows.map((p) => (
+        <tbody>{rows.map((p) => {
+          const path = reviewPathStatus({ tradeStatus: p.status === "skipped" ? "skipped" : p.status });
+          const excursion = reviewExcursion(path, p.max_return, p.min_return);
+          return (
           <tr key={`${p.strategy_id}${p.signal_date}${p.code}`} className={`hz-row${p.status === "skipped" ? " hz-row--cancel" : ""}`}
             onClick={() => setTarget({ sid: p.strategy_id, date: p.signal_date, code: p.code })} title="点击查看个股详情">
             <td className="hz-num">{p.signal_date}</td><td>{p.strategy_name}</td><td className="hz-num">{p.code}</td><td>{p.name}</td>
@@ -189,7 +195,11 @@ function TradeTable({ rows, horizon, mode }: { rows: HorizonTrade[]; horizon: H;
             <td className="hz-num">{p.exit_date ? `${p.exit_date} @${p.exit_price ?? "—"}` : p.mark_date ? `${p.mark_date} @${p.mark_price ?? "—"}（估）` : "—"}</td>
             <td className="r hz-num">{mode === "positions" ? `${p.days ?? 0} / ${p.hold_days}` : p.days ?? "—"}</td>
             <td className={`r hz-num ${pnl(p.ret)}`}>{pct(p.ret)}{p.status === "holding" ? <span className="hz-muted">（浮动）</span> : null}</td>
-          </tr>))}</tbody>
+            <td className={`r hz-num ${pnl(excursion.favorable)}`}>{pct(excursion.favorable)}</td>
+            <td className={`r hz-num ${pnl(excursion.adverse)}`}>{pct(excursion.adverse)}</td>
+          </tr>
+          );
+        })}</tbody>
       </table></div>
     </>
   );

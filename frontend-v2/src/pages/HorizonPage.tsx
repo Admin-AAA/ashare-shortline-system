@@ -14,6 +14,7 @@ import { RankBadge, RankSortBar } from "../components/RankSortBar";
 import { DEFAULT_SORT, horizonMetrics, sortStrategies, type SortState } from "../utils/strategyRank";
 import { DataReadinessBanner, DataReadinessNote } from "../components/DataReadinessNote";
 import { StrategyPicksPanel } from "../components/StrategyPicksPanel";
+import { reviewExcursion, reviewPathStatus } from "../utils/reviewExcursion";
 
 type Target = { sid: string; date: string; code: string };
 const SCHEDULE_OVERRIDE: Record<string, string> = { "mid-block-trade-premium": "每晚约 21:00 大宗数据发布后选股" };
@@ -413,9 +414,12 @@ function BatchCard({ b, defaultOpen, list, highlight, rz, onPick }: { b: Horizon
         {rz && <div style={{ padding: "0 14px" }}><QualityStrip quality={list.find((x) => x.id === b.strategy_id)?.metrics.quality} realized={rz.of(b.strategy_id)} realizedKind={rz.kind} realizedWindow={rz.window} /></div>}
         <div className="hz-tablewrap">
           <table className="hz-table">
-            <thead><tr><th className="r">排名</th><th>代码</th><th>名称</th><th className="r" title={first?.rule_score_note || undefined}>{first ? <>{`${first.rule_score_label}（${better(first.rule_score_better)}）`}{first.rule_score_note ? <span className="hz-score-note">{first.rule_score_note}</span> : null}</> : "规则分"}</th><th>状态</th><th>买入</th><th>卖出 / 估值</th><th className="r">天数</th><th className="r" title={retTitle}>{retHead}</th><th>入选原因</th></tr></thead>
+            <thead><tr><th className="r">排名</th><th>代码</th><th>名称</th><th className="r" title={first?.rule_score_note || undefined}>{first ? <>{`${first.rule_score_label}（${better(first.rule_score_better)}）`}{first.rule_score_note ? <span className="hz-score-note">{first.rule_score_note}</span> : null}</> : "规则分"}</th><th>状态</th><th>买入</th><th>卖出 / 估值</th><th className="r">天数</th><th className="r" title={retTitle}>{retHead}</th><th className="r" title="入场开盘到卖出日（持有中到最新行情）的最高价。已平仓与本行收益同扣往返成本，持有中不扣。待买入、开盘涨停取消不显示。">最高浮盈</th><th className="r" title="同一窗口内的最低价。缺最低价时留空。">最高浮亏</th><th>入选原因</th></tr></thead>
             <tbody>
-              {picks.map((p) => (
+              {picks.map((p) => {
+                const path = reviewPathStatus({ tradeStatus: isCancelled(p) ? "skipped" : p.status });
+                const excursion = reviewExcursion(path, p.max_return, p.min_return);
+                return (
                 <tr key={p.code} className={`hz-row${isCancelled(p) ? " hz-row--cancel" : ""}${highlight && (p.code.includes(highlight) || p.name.includes(highlight)) ? " hz-hl" : ""}`}
                   onClick={() => onPick({ sid: b.strategy_id, date: b.signal_date, code: p.code })} title="点击查看个股详情">
                   <td className="r hz-num">{p.selection_rank ?? "—"}</td>
@@ -426,9 +430,12 @@ function BatchCard({ b, defaultOpen, list, highlight, rz, onPick }: { b: Horizon
                   <td className="hz-num">{p.exit_date ? `${p.exit_date} @${p.exit_price ?? "—"}` : p.mark_date ? `${p.mark_date} @${p.mark_price ?? "—"}（${p.intraday ? "实时" : "估"}）` : "—"}</td>
                   <td className="r hz-num">{p.days ?? "—"}</td>
                   <td className={`r hz-num ${pnl(p.ret)}`}>{pct(p.ret)}</td>
+                  <td className={`r hz-num ${pnl(excursion.favorable)}`}>{pct(excursion.favorable)}</td>
+                  <td className={`r hz-num ${pnl(excursion.adverse)}`}>{pct(excursion.adverse)}</td>
                   <td className="hz-muted hz-reason">{p.selection_reason ?? "—"}</td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
