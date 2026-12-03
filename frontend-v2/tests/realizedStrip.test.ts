@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-import { realizedCountText, realizedStripCopy, soldStats } from "../src/utils/realizedStrip.ts";
+import { inlineLiveText, portraitCellLines, portraitCellText, realizedCountText, realizedStripCopy, soldStats } from "../src/utils/realizedStrip.ts";
 
 test("回放已平仓文案写明后端给出的近12个月信号日窗口", () => {
   const copy = realizedStripCopy("回放", { start: "2025-10-21", end: "2026-10-21", basis: "signal_date" });
@@ -28,6 +31,50 @@ test("短线前瞻不带窗口时仍叫当前收益，不叫已结算", () => {
   assert.doesNotMatch(copy.tip, /近12个月/);
   assert.match(copy.tip, /样本太少/);
   assert.doesNotMatch(`${copy.label}${copy.tip}`, /已结算/);
+});
+
+test("n=4 时画像格和折叠行都写出均值与中位数，不用样本不足替代", () => {
+  const cell = portraitCellText({ n: 4, avg: 1.25, median: -0.5, guard: true });
+  assert.equal(cell, "+1.25% 中 -0.50% 4 笔 样本较少");
+  assert.match(cell, /\+1\.25%/);
+  assert.match(cell, /中 -0\.50%/);
+  assert.match(cell, /4 笔/);
+  assert.doesNotMatch(cell, /样本不足/);
+
+  const floated = portraitCellText({ n: 4, avg: -6.28, median: -7.57, floating: 1, guard: true });
+  assert.equal(floated, "-6.28% 中 -7.57% 4 笔（含 1 笔浮动） 样本较少");
+  assert.doesNotMatch(floated, /样本不足/);
+
+  const inline = inlineLiveText({ n: 4, avg: 1.25, median: -0.5 });
+  assert.equal(inline, "+1.25% 中 -0.50% 4 笔 样本较少");
+  assert.doesNotMatch(inline, /样本不足/);
+
+  const none = portraitCellText({ n: 0, avg: null, median: null, guard: true });
+  assert.equal(none, "暂无 0 笔");
+  assert.equal(inlineLiveText({ n: 0, avg: null, median: null }), "暂无");
+  assert.doesNotMatch(`${none} ${inlineLiveText({ n: 0 })}`, /样本不足/);
+
+  const full = portraitCellText({ n: 30, avg: 2, median: 1, guard: true });
+  assert.equal(full, "+2.00% 中 +1.00% 30 笔");
+  assert.equal(inlineLiveText({ n: 30, avg: 2, median: 1 }), "+2.00%");
+  assert.equal(portraitCellText({ n: 4, avg: 1.25, median: 0.5 }), "+1.25% 中 +0.50% 4 笔");
+
+  const note = portraitCellLines({ n: 4, avg: 1.25, median: -0.5, guard: true }).note;
+  const copy = realizedStripCopy("前瞻", { start: "2025-12-03", end: "2026-12-03" }, note);
+  assert.equal(copy.label, "前瞻当前收益·近12个月");
+  assert.match(copy.tip, /含持有中浮动/);
+  assert.match(copy.tip, /\+1\.25%/);
+  assert.match(copy.tip, /-0\.50%/);
+  assert.match(note, /样本较少/);
+  assert.doesNotMatch(`${copy.label} ${copy.tip} ${cell}`, /样本不足|已结算/);
+});
+
+test("画像组件把格子和折叠行交给同一套文案，不再写样本不足", () => {
+  const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../src/components/StrategyQuality.tsx"), "utf8");
+  assert.match(src, /portraitCellLines\(/);
+  assert.match(src, /cell\.primary/);
+  assert.match(src, /inlineLivePieces\(/);
+  assert.doesNotMatch(src, /"样本不足"/);
 });
 
 test("笔数可以标出浮动，没有浮动时只写总笔数", () => {
