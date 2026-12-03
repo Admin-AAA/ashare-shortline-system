@@ -179,8 +179,8 @@ function TradeTable({ rows, horizon, mode }: { rows: HorizonTrade[]; horizon: H;
         <thead><tr>
           <th>信号日</th><th>策略</th><th>代码</th><th>名称</th><th>来源</th><th>状态</th><th>买入</th>
           <th>{mode === "positions" ? "最新估值" : "卖出 / 估值"}</th><th className="r">{mode === "positions" ? "已持 / 持有期" : "天数"}</th><th className="r">收益</th>
-          <th className="r" title="入场开盘到卖出日（持有中到最新行情）的最高价。已平仓与本行收益同扣往返成本，持有中不扣。待买入、开盘涨停取消不显示。">最高浮盈</th>
-          <th className="r" title="同一窗口内的最低价。缺最低价时留空。">最高浮亏</th>
+          <th className="r" title="已平仓：入场到卖出前一日的最高价，再比卖出开盘价，不含卖出日盘中高低。持有中计到最新一根日K。已平仓与本行收益同扣往返成本，持有中不扣。待买入、开盘涨停取消不显示。">最高浮盈</th>
+          <th className="r" title="同一窗口内的最低价。已平仓不含卖出日盘中最低价。缺最低价时留空。">最高浮亏</th>
         </tr></thead>
         <tbody>{rows.map((p) => {
           const path = reviewPathStatus({ tradeStatus: p.status === "skipped" ? "skipped" : p.status });

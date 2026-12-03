@@ -3950,33 +3950,53 @@ def _positive_price(bar: Any, name: str) -> float | None:
     return value
 
 
-def _gross_excursions(rows: list[Any], end_inclusive: int) -> tuple[float | None, float | None]:
-    """入场开盘到 end_inclusive（含）的最高价 / 最低价，相对入场开盘的涨跌幅（小数，未扣成本）。
+def _bar_pct(bar: Any) -> float:
+    try:
+        return float(getattr(bar, "pct_chg", None) or 0)
+    except (TypeError, ValueError):
+        return 0.0
 
-    折算与 _realize_rows 的收益同一条 pct_chg 链：除权日用涨跌幅，不用跳变后的裸价格。
-    某一侧没有正数高低价时该侧为 None，不用收盘价或 0 填。卖出日之后的 bar 不计入。
+
+def _note_extreme(best_high: float | None, best_low: float | None, ret: float) -> tuple[float | None, float | None]:
+    return (
+        ret if best_high is None else max(best_high, ret),
+        ret if best_low is None else min(best_low, ret),
+    )
+
+
+def _walk_scaled_prices(rows: list[Any], end_inclusive: int):
+    """按与收益相同的 pct_chg 链走到 end_inclusive（含），逐根给出 (下标, bar, tri, close, entry_ratio)。
+
+    tri 在使用当日价格前已乘入当日涨跌幅，和 _realize_rows 里算卖出开盘收益的顺序一致。
+    入场价不成正数时不产出。
     """
     if not rows or end_inclusive < 0:
-        return None, None
+        return
     entry_open = _positive_price(rows[0], "open")
     entry_close = _positive_price(rows[0], "close")
     if entry_open is None or entry_close is None:
-        return None, None
+        return
     entry_ratio = entry_open / entry_close
     tri = 1.0
-    best_high: float | None = None
-    best_low: float | None = None
     last = min(end_inclusive, len(rows) - 1)
     for i, bar in enumerate(rows[: last + 1]):
         if i > 0:
-            try:
-                pct = float(getattr(bar, "pct_chg", None) or 0)
-            except (TypeError, ValueError):
-                pct = 0.0
-            tri *= 1 + pct / 100.0
+            tri *= 1 + _bar_pct(bar) / 100.0
         close = _positive_price(bar, "close")
         if close is None:
             continue
+        yield i, bar, tri, close, entry_ratio
+
+
+def _gross_excursions(rows: list[Any], end_inclusive: int) -> tuple[float | None, float | None]:
+    """入场开盘到 end_inclusive（含）的最高价 / 最低价，相对入场开盘的涨跌幅（小数，未扣成本）。
+
+    持有中用它，窗口走到最新一根日K。折算与收益同一条 pct_chg 链。
+    某一侧没有正数高低价时该侧为 None，不用收盘价或 0 填。
+    """
+    best_high: float | None = None
+    best_low: float | None = None
+    for _i, bar, tri, close, entry_ratio in _walk_scaled_prices(rows, end_inclusive):
         high = _positive_price(bar, "high")
         low = _positive_price(bar, "low")
         if high is not None:
@@ -3985,6 +4005,34 @@ def _gross_excursions(rows: list[Any], end_inclusive: int) -> tuple[float | None
         if low is not None:
             ret = (low / close * tri) / entry_ratio - 1
             best_low = ret if best_low is None else min(best_low, ret)
+    return best_high, best_low
+
+
+def _closed_gross_excursions(rows: list[Any], exit_index: int) -> tuple[float | None, float | None]:
+    """已平仓：入场日到卖出日前一交易日的高低价，再把卖出开盘价当作最后一个点。
+
+    卖出发生在开盘，卖出日盘中的 high/low 已经不在持仓里。隔夜缺口算在持有期内，
+    所以卖出开盘价可以刷新最高浮盈或最高浮亏。跌停顺延时，顺延日整根都还持有，
+    只在真正卖出的那一天改计开盘、不计当天高低。
+    """
+    best_high: float | None = None
+    best_low: float | None = None
+    for i, bar, tri, close, entry_ratio in _walk_scaled_prices(rows, exit_index):
+        if i < exit_index:
+            high = _positive_price(bar, "high")
+            low = _positive_price(bar, "low")
+            if high is not None:
+                ret = (high / close * tri) / entry_ratio - 1
+                best_high = ret if best_high is None else max(best_high, ret)
+            if low is not None:
+                ret = (low / close * tri) / entry_ratio - 1
+                best_low = ret if best_low is None else min(best_low, ret)
+            continue
+        open_ = _positive_price(bar, "open")
+        if open_ is None:
+            continue
+        ret = (open_ / close * tri) / entry_ratio - 1
+        best_high, best_low = _note_extreme(best_high, best_low, ret)
     return best_high, best_low
 
 
@@ -4000,8 +4048,9 @@ def _realize_rows(rows: list[Any], hold: int) -> dict[str, Any]:
     """结算规则本体（单查 / 批量共用）：rows 为信号日之后、close>0、按日期升序的前 hold+11 根日K。
 
     max_return / min_return 是持有期最高浮盈 / 最高浮亏（相对入场开盘价）。
-    已平仓扣与 ret 相同的往返成本，窗口止于实际卖出日（含当日高低价，跌停顺延则含顺延日）；
-    持有中不扣成本，窗口止于最新一根日K。待买入、开盘涨停取消不给这两个数。
+    已平仓扣与 ret 相同的往返成本：高低价只到卖出日前一交易日，再计入卖出开盘价，
+    不含卖出日盘中 high/low；跌停顺延则顺延日整根仍计入，真正卖出的那天同样只计开盘。
+    持有中不扣成本，窗口止于最新一根日K的高低价。待买入、开盘涨停取消不给这两个数。
     """
     if not rows or not rows[0].open:
         return {"status": "pending", "max_return": None, "min_return": None}
@@ -4016,7 +4065,7 @@ def _realize_rows(rows: list[Any], hold: int) -> dict[str, Any]:
             tri *= 1 + (r.pct_chg or 0) / 100
         if i >= hold and not (r.down_limit and r.high <= r.down_limit + 0.005):
             ret = (r.open / r.close * tri) / (e.open / e.close) - 1 - MIDTERM_ROUND_TRIP_COST
-            favorable, adverse = _gross_excursions(rows, i)
+            favorable, adverse = _closed_gross_excursions(rows, i)
             return {"status": "closed", "entry_date": e.trade_date, "exit_date": r.trade_date,
                     "ret": round(ret * 100, 2), "days": i, "entry_price": e.open, "exit_price": r.open,
                     "exit_delayed_days": i - hold,
