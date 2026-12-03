@@ -1665,6 +1665,12 @@ class TushareProviderRouter:
         attempts: list[dict[str, Any]] = []
         selected_provider: str | None = None
         final_outcome = "failure"
+        # 第一家 HTTP 成功但无行的 envelope。全链都空时原样返回它，避免把「确实没数据」变成错误，
+        # 也保持与改动前相同的字段骨架（以前停在第一家空结果上）。
+        empty_envelope: Mapping[str, Any] | None = None
+        empty_provider: str | None = None
+        # fallback_allowed=False 的错误仍立即终止，不把更早的空结果当成最终答案。
+        chain_aborted = False
         for index, provider in enumerate(providers):
             ordinal = index + 1
             fallback_from = providers[index - 1].name if index else None
@@ -1685,6 +1691,28 @@ class TushareProviderRouter:
                 data = envelope.get("data")
                 items = data.get("items") if isinstance(data, Mapping) else None
                 empty = not bool(items)
+                # 与 DatasetGateway._fetch_first_live 一致：合法空不是终态成功，后面还有源就继续问。
+                # 超时、限流、熔断、权限等仍由 ProviderFailure 分支处理，这里不改它们的跳过/终止语义。
+                if empty and index < len(providers) - 1:
+                    nxt = providers[index + 1].name
+                    attempts.append({
+                        "ordinal": ordinal,
+                        "provider": provider.name,
+                        "outcome": "valid_empty",
+                        "duration_ms": duration_ms,
+                        "fallback_from": fallback_from,
+                        "fallback_to": nxt,
+                    })
+                    if empty_envelope is None:
+                        empty_envelope = envelope
+                        empty_provider = provider.name
+                    logger.warning(
+                        "tushare provider empty fallback api=%s from=%s to=%s",
+                        api_name,
+                        provider.name,
+                        nxt,
+                    )
+                    continue
                 attempts.append({
                     "ordinal": ordinal,
                     "provider": provider.name,
@@ -1692,11 +1720,18 @@ class TushareProviderRouter:
                     "duration_ms": duration_ms,
                     "fallback_from": fallback_from,
                 })
-                selected_provider = provider.name
-                final_outcome = "valid_empty" if empty else "success"
-                if index:
+                if empty:
+                    if empty_envelope is None:
+                        empty_envelope = envelope
+                        empty_provider = provider.name
+                    selected_provider = empty_provider
+                    final_outcome = "valid_empty"
+                    envelope = empty_envelope
+                else:
+                    selected_provider = provider.name
+                    final_outcome = "success"
+                if index and not empty:
                     _metrics.inc("provider_fallback", api=api_name, provider=provider.name, fallback_from=fallback_from)
-                if index:
                     logger.warning(
                         "tushare provider fallback success api=%s provider=%s",
                         api_name,
@@ -1727,6 +1762,7 @@ class TushareProviderRouter:
                     ),
                 })
                 if not failure.fallback_allowed:
+                    chain_aborted = True
                     break
                 if index < len(providers) - 1:
                     logger.warning(
@@ -1736,6 +1772,10 @@ class TushareProviderRouter:
                         failure.category.value,
                         failure.upstream_detail or "-",
                     )
+        # 链上至少有一家给出合法空，且没有被不可回退的错误掐断：问完仍是空，按空返回，不升级成全失败。
+        if empty_envelope is not None and not chain_aborted:
+            self._persist_trace(api_name, params, attempts, empty_provider, "valid_empty")
+            return empty_envelope
         self._persist_trace(api_name, params, attempts, selected_provider, final_outcome)
         _alert_all_providers_failed(api_name, failures)
         raise TushareProviderError(api_name, failures)

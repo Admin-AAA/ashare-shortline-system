@@ -3,7 +3,7 @@
 锁定：
   - trace contract 校验（ordinal 连续、failure 必须有 category、success 必须有 selected_provider）
   - router 选路循环单点埋点：success / valid_empty / fallback / breaker-skip / 全失败
-  - 合法空结果 → VALID_EMPTY，不触发 fallback，不误判 failure
+  - 合法空结果 → 记 VALID_EMPTY 并继续问下一家；全部问完仍空才以 VALID_EMPTY 返回，不误判 failure
   - 不可重试错误不 fallback（fallback_allowed=False 终止链）
   - 默认无 sink 时行为完全不变（不发 trace）
   - sink 幂等（同 trace_id 重跑 no-op）+ trace/attempt 原子写入
@@ -119,16 +119,119 @@ def test_router_success_first_provider_no_fallback():
     assert t.fallback_count == 0
 
 
-def test_router_valid_empty_does_not_fallback():
+def test_router_valid_empty_falls_through_to_next_source():
     sink = svc.InMemoryTraceSink()
-    p1 = _FakeProvider("gw_a", 1, ("success", []))  # 合法空
+    p1 = _FakeProvider("gw_a", 1, ("success", []))  # 合法空，不再当作终态成功
     p2 = _FakeProvider("gw_b", 2, ("success", [[9]]))
     r = _router([p1, p2], sink=sink)
-    r.request("daily")
-    assert p1.calls == 1 and p2.calls == 0  # 合法空不 fallback
+    env = r.request("daily")
+    assert env["data"]["items"] == [[9]]
+    assert p1.calls == 1 and p2.calls == 1
+    t = sink.traces[0]
+    assert t.final_outcome == FinalOutcome.SUCCESS
+    assert t.selected_provider == "gw_b"
+    assert t.attempts[0].outcome == DataSourceAttemptOutcome.VALID_EMPTY
+    assert t.attempts[0].fallback_to == "gw_b"
+    assert t.attempts[1].outcome == DataSourceAttemptOutcome.SUCCESS
+    assert t.fallback_count == 1
+
+
+def test_router_all_sources_valid_empty_stays_empty():
+    """问完所有源仍是空：返回第一家的空 envelope，不升级成 TushareProviderError。"""
+    sink = svc.InMemoryTraceSink()
+    p1 = _FakeProvider("gw_a", 1, ("success", []))
+    p2 = _FakeProvider("gw_b", 2, ("success", []))
+    r = _router([p1, p2], sink=sink)
+    env = r.request("moneyflow")
+    assert env["data"]["items"] == []
+    assert p1.calls == 1 and p2.calls == 1
     t = sink.traces[0]
     assert t.final_outcome == FinalOutcome.VALID_EMPTY
+    assert t.selected_provider == "gw_a"
+    assert [a.outcome for a in t.attempts] == [
+        DataSourceAttemptOutcome.VALID_EMPTY,
+        DataSourceAttemptOutcome.VALID_EMPTY,
+    ]
+    assert t.attempts[0].fallback_to == "gw_b"
+    assert t.attempts[1].fallback_to is None
+
+
+def test_router_single_source_valid_empty_does_not_invent_a_failure():
+    sink = svc.InMemoryTraceSink()
+    p1 = _FakeProvider("gw_a", 1, ("success", []))
+    r = _router([p1], sink=sink)
+    env = r.request("daily_basic")
+    assert env["data"]["items"] == []
+    assert p1.calls == 1
+    t = sink.traces[0]
+    assert t.final_outcome == FinalOutcome.VALID_EMPTY
+    assert t.selected_provider == "gw_a"
+    assert t.attempt_count == 1
+    assert t.fallback_count == 0
+
+
+def test_router_valid_empty_then_rate_limit_still_tries_the_next_source():
+    sink = svc.InMemoryTraceSink()
+    p1 = _FakeProvider("gw_a", 1, ("success", []))
+    p2 = _FakeProvider("gw_b", 2, ("failure", FailureCategory.HTTP_RATE_LIMIT, False, True))
+    p3 = _FakeProvider("gw_c", 3, ("success", [[7]]))
+    r = _router([p1, p2, p3], sink=sink)
+    env = r.request("index_daily")
+    assert env["data"]["items"] == [[7]]
+    assert p1.calls == 1 and p2.calls == 1 and p3.calls == 1
+    t = sink.traces[0]
+    assert t.final_outcome == FinalOutcome.SUCCESS
+    assert t.selected_provider == "gw_c"
     assert t.attempts[0].outcome == DataSourceAttemptOutcome.VALID_EMPTY
+    assert t.attempts[1].outcome == DataSourceAttemptOutcome.FAILURE
+    assert t.attempts[1].failure_category == FailureCategory.HTTP_RATE_LIMIT.value
+    assert t.attempts[1].fallback_to == "gw_c"
+    assert t.attempts[2].outcome == DataSourceAttemptOutcome.SUCCESS
+
+
+def test_router_valid_empty_then_circuit_open_skips_to_next_source():
+    sink = svc.InMemoryTraceSink()
+    p1 = _FakeProvider("gw_a", 1, ("success", []))
+    p2 = _FakeProvider("gw_b", 2, ("failure", FailureCategory.CIRCUIT_OPEN, False, True))
+    p3 = _FakeProvider("gw_c", 3, ("success", [[3]]))
+    r = _router([p1, p2, p3], sink=sink)
+    env = r.request("daily")
+    assert env["data"]["items"] == [[3]]
+    assert p2.calls == 1 and p3.calls == 1
+    t = sink.traces[0]
+    assert t.attempts[1].outcome == DataSourceAttemptOutcome.SKIPPED_BREAKER
+    assert t.selected_provider == "gw_c"
+
+
+def test_router_valid_empty_then_non_fallback_error_stops_chain():
+    sink = svc.InMemoryTraceSink()
+    p1 = _FakeProvider("gw_a", 1, ("success", []))
+    p2 = _FakeProvider("gw_b", 2, ("failure", FailureCategory.INVALID_REQUEST, False, False))
+    p3 = _FakeProvider("gw_c", 3, ("success", [[1]]))
+    r = _router([p1, p2, p3], sink=sink)
+    with pytest.raises(TushareProviderError):
+        r.request("daily")
+    assert p1.calls == 1 and p2.calls == 1 and p3.calls == 0
+    t = sink.traces[0]
+    assert t.final_outcome == FinalOutcome.FAILURE
+    assert t.selected_provider is None
+    assert t.attempts[0].outcome == DataSourceAttemptOutcome.VALID_EMPTY
+    assert t.attempts[1].fallback_to is None
+
+
+def test_router_valid_empty_then_fallback_failure_returns_empty_not_error():
+    sink = svc.InMemoryTraceSink()
+    p1 = _FakeProvider("gw_a", 1, ("success", []))
+    p2 = _FakeProvider("gw_b", 2, ("failure", FailureCategory.TIMEOUT, True, True))
+    r = _router([p1, p2], sink=sink)
+    env = r.request("daily")
+    assert env["data"]["items"] == []
+    assert p1.calls == 1 and p2.calls == 1
+    t = sink.traces[0]
+    assert t.final_outcome == FinalOutcome.VALID_EMPTY
+    assert t.selected_provider == "gw_a"
+    assert t.attempts[1].outcome == DataSourceAttemptOutcome.FAILURE
+    assert t.attempts[1].failure_category == FailureCategory.TIMEOUT.value
 
 
 def test_router_fallback_chain_recorded():
