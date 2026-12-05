@@ -350,10 +350,7 @@ def _act_kpl_list(db: Session, days: list[str], gaps: dict[str, list[str]]) -> d
 
 
 def _act_limit_list_d(db: Session, days: list[str], gaps: dict[str, list[str]]) -> dict[str, Any]:
-    """涨跌停榜 limit_list_d 研究缓存：脚本自带断点（已有日期跳过），只补最近窗口。
-
-    此前这个 parquet 只靠手工跑，长期滞后 10+ 个交易日挂在巡检黄项里。
-    """
+    """补最近窗口的涨跌停榜缓存，已写入 parquet 的交易日直接跳过。"""
     import subprocess
     import sys
 
@@ -372,7 +369,8 @@ def _act_limit_list_d(db: Session, days: list[str], gaps: dict[str, list[str]]) 
             [sys.executable, "scripts/shortline_research/fetch_limit_list_d.py", start, end],
             cwd=str(backend), env=env, capture_output=True, text=True, timeout=600, check=False,
         )
-        return {"status": "completed" if proc.returncode == 0 else "failed",
+        status = {0: "completed", 2: "incomplete"}.get(proc.returncode, "failed")
+        return {"status": status,
                 "window": f"{start}~{end}", "seconds": round(time.monotonic() - t0, 1),
                 "stdout_tail": (proc.stdout or "")[-500:], "stderr_tail": (proc.stderr or "")[-300:]}
     except Exception as exc:  # noqa: BLE001
