@@ -28,6 +28,7 @@ from app.models.tables import (
     RecommendationRun,
     MinuteKbar,
 )
+from app.services.minute_bar_history import archived_minute_rows
 
 logger = logging.getLogger(__name__)
 
@@ -77,13 +78,10 @@ def check_run_temporal_consistency(
     # 3. 检查 Outcome 标注时态（entry_date >= trade_date, exit_date > entry_date）
     _check_outcome_temporals(db, recs, violations, verbose)
 
-    # 4. 检查隔夜持股法 minute 数据时态
-    _check_minute_kbar_temporals(db, recs, violations, verbose)
-
-    # 5. 检查回测特征计算是否使用了 trade_date 当日的收盘价（穿越风险）
+    # 4. 检查回测特征计算是否使用了 trade_date 当日的收盘价（穿越风险）
     _check_feature_close_leakage(recs, violations, verbose)
 
-    # 6. 检查回测分钟线数据日期边界（trade_date 的分钟线不能包含次日数据）
+    # 5. 检查回测分钟线数据日期边界（trade_date 的分钟线不能包含次日数据）
     _check_minute_kbar_date_integrity(db, recs, violations, verbose)
 
     summary = _summarize_violations(violations, rec_count)
@@ -353,46 +351,6 @@ def _check_outcome_temporals(
                 })
 
 
-def _check_minute_kbar_temporals(
-    db: Session,
-    recs: list[Recommendation],
-    violations: list[dict[str, Any]],
-    verbose: bool,
-) -> None:
-    """检查隔夜持股法分钟线数据的时态正确性。
-
-    检查逻辑：
-    - 从 rec.feature_snapshot_json 中提取信号时间和股票代码
-    - 查询对应的 minute_kbar 数据
-    - 验证信号时间、入场时间、出场时间的先后关系
-    """
-    for rec in recs:
-        fs = json.loads(rec.feature_snapshot_json or "{}")
-        td = str(rec.trade_date)
-        code = str(rec.code)
-
-        # 如果没有分钟线相关字段，跳过
-        entry_time = fs.get("entry_time") or fs.get("recommendation_time") or ""
-        if not entry_time or not code or not td:
-            continue
-
-        # 查当天分钟线
-        minutes = db.scalars(
-            select(MinuteKbar)
-            .where(
-                MinuteKbar.code == code,
-                MinuteKbar.freq == "15min",
-                MinuteKbar.trade_date == td,
-            )
-            .order_by(MinuteKbar.trade_time.asc())
-        ).all()
-
-        # 检查分钟线中 trade_time 的最晚时间是否 <= 当前时间
-        if minutes:
-            latest_time = str(max(m.trade_time for m in minutes))
-            # 这里不报错——分钟线就是当天数据，只要日期正确就可以
-
-
 def _check_feature_close_leakage(
     recs: list[Recommendation],
     violations: list[dict[str, Any]],
@@ -493,21 +451,29 @@ def _check_minute_kbar_date_integrity(
     if not pairs:
         return
 
-    # 分批 tuple IN 查询（每批 100 对，避免单次 IN 过大）
+    # 按股票和日期匹配库内及归档时间戳，按记录键去重。
     pair_list = sorted(pairs)
     batch_size = 100
-    minutes_by_pair: dict[tuple[str, str], list] = {}
+    minutes_by_pair: dict[tuple[str, str], set[str]] = defaultdict(set)
     for i in range(0, len(pair_list), batch_size):
         batch = pair_list[i : i + batch_size]
-        rows = db.scalars(
-            select(MinuteKbar).where(
+        rows = db.execute(
+            select(MinuteKbar.code, MinuteKbar.trade_date, MinuteKbar.trade_time).where(
                 MinuteKbar.freq == "15min",
                 tuple_(MinuteKbar.code, MinuteKbar.trade_date).in_(batch),
             )
-        ).all()
-        for m in rows:
-            key = (str(m.code), str(m.trade_date))
-            minutes_by_pair.setdefault(key, []).append(m)
+        )
+        for code, day, trade_time in rows:
+            if trade_time:
+                minutes_by_pair[(code, day)].add(trade_time)
+
+    codes_by_date: dict[str, set[str]] = defaultdict(set)
+    for code, day in pair_list:
+        codes_by_date[day].add(code)
+    for day, codes in codes_by_date.items():
+        for row in archived_minute_rows(day, ("code", "trade_time"), codes=codes, frequency="15min"):
+            if row["trade_time"]:
+                minutes_by_pair[(row["code"], day)].add(row["trade_time"])
 
     # 按 (code, td) 分组验证分钟线，对每个 pair 的所有 rec 报 violation（保持原行为）
     for (code, td) in pair_list:
@@ -517,9 +483,8 @@ def _check_minute_kbar_date_integrity(
 
         for rec in pair_recs[(code, td)]:
             # 验证 trade_date 字段与 trade_time 中的日期一致
-            for m in minutes:
-                mt = str(m.trade_time) if m.trade_time else ""
-                if mt and len(mt) >= 10:
+            for mt in sorted(minutes):
+                if len(mt) >= 10:
                     date_from_time = mt[:10]
                     if date_from_time != td:
                         violations.append({
@@ -536,7 +501,7 @@ def _check_minute_kbar_date_integrity(
                         })
 
                 # 检查 trade_time 是否在合理交易时段内（9:00 - 15:30）
-                if mt and len(mt) >= 19:
+                if len(mt) >= 19:
                     time_str = mt[11:19]
                     if time_str < "09:00:00" or time_str > "15:30:00":
                         violations.append({

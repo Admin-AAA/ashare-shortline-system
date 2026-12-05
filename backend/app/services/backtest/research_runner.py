@@ -76,10 +76,10 @@ from app.models.tables import (
     DragonTiger,
     IndexDaily,
     LimitUpBoard,
-    MinuteKbar,
     Stock,
     StockQuote,
 )
+from app.services.minute_bar_history import minute_codes_by_date
 
 # 回测快照捕获实际需要的 daily_kbars 列（共 21/80 列）。对 351MB / 80 列大宽表
 # 用 load_only 只取这些列，避免 SELECT * 触发 30s 超时（MySQL 3024）。
@@ -425,15 +425,7 @@ class LocalDataReadinessAdapter:
                 )
             )
         if data_requirement.requires_minute_bars:
-            minute_codes = {
-                str(code)
-                for code in self._session.scalars(
-                    select(MinuteKbar.code).where(
-                        MinuteKbar.code.in_(normalized_codes),
-                        MinuteKbar.trade_date == signal_date,
-                    )
-                ).all()
-            }
+            minute_codes = minute_codes_by_date(self._session, (signal_date,), codes=normalized_codes)[signal_date]
             minute_ratio = len(minute_codes) / total
             ratios.append(minute_ratio)
             if minute_ratio < data_requirement.minimum_coverage:

@@ -2048,15 +2048,13 @@ def _fetch_minute_code_batch(
 
 
 def _minute_kbar_target_codes(db: Session, trade_date: str, *, limit: int) -> list[str]:
+    from app.services.minute_bar_history import minute_codes_by_date
+
     target = _normalize_trade_date(trade_date)
     if not target:
         return []
     target_variants = _trade_date_variants(target)
-    existing_codes = {
-        str(code or "").strip()
-        for code in db.scalars(select(MinuteKbar.code).where(MinuteKbar.trade_date.in_(target_variants))).all()
-        if str(code or "").strip()
-    }
+    existing_codes = set().union(*minute_codes_by_date(db, target_variants).values())
     ordered_codes = OrderedDict()
 
     active_codes = db.scalars(
