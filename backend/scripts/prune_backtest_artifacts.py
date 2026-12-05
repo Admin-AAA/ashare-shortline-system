@@ -16,6 +16,7 @@ Usage (from repo root):
   PYTHONPATH=backend backend/.venv/bin/python backend/scripts/prune_backtest_artifacts.py
   ... --apply            # actually delete (batched, resumable, idempotent)
   ... --apply --optimize # then rebuild tables to give disk back to the OS
+  ... --artifacts-only --apply --optimize # preserve all candidate and trade evidence
 """
 from __future__ import annotations
 
@@ -43,10 +44,10 @@ def _in(sql: str, name: str) -> "text":
     return text(sql).bindparams(bindparam(name, expanding=True))
 
 
-def plan(conn, keep_days: int, extra_protect: set[str]) -> dict:
+def plan(conn, keep_days: int, extra_protect: set[str], *, artifacts_only: bool = False) -> dict:
     cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=keep_days)
     runs = conn.execute(
-        text("SELECT backtest_id, parent_backtest_id, experiment_id, snapshot_id, created_at FROM backtest_runs_v2")
+        text("SELECT backtest_id, parent_backtest_id, experiment_id, snapshot_id, created_at, status FROM backtest_runs_v2")
     ).fetchall()
     by_id = {r.backtest_id: r for r in runs}
 
@@ -57,7 +58,7 @@ def plan(conn, keep_days: int, extra_protect: set[str]) -> dict:
     protected = set(extra_protect) | {e.baseline_backtest_id for e in exps}
     protected_snapshots = {e.snapshot_id for e in exps}
     for r in runs:
-        if r.created_at >= cutoff or r.experiment_id in exp_ids:
+        if r.created_at >= cutoff or r.experiment_id in exp_ids or r.status in {"queued", "running"}:
             protected.add(r.backtest_id)
     for bid in list(protected):  # parent chain
         while bid in by_id and by_id[bid].parent_backtest_id:
@@ -65,12 +66,15 @@ def plan(conn, keep_days: int, extra_protect: set[str]) -> dict:
             protected.add(bid)
     protected_snapshots |= {by_id[b].snapshot_id for b in protected if b in by_id}
 
-    prune_runs = sorted(b for b in by_id if b not in protected)
+    prune_runs = [] if artifacts_only else sorted(b for b in by_id if b not in protected)
+    referenced_artifacts = set()
+    if artifacts_only:
+        referenced_artifacts = set(conn.scalars(text("SELECT DISTINCT input_artifact_id FROM backtest_candidates")))
     prune_artifacts: list[str] = []
     for aid, snap, created in conn.execute(
         text("SELECT artifact_id, snapshot_id, created_at FROM backtest_input_artifacts")
     ):
-        if snap not in protected_snapshots and created < cutoff:
+        if snap not in protected_snapshots and aid not in referenced_artifacts and created < cutoff:
             prune_artifacts.append(aid)
     return {
         "cutoff": cutoff,
@@ -123,7 +127,7 @@ def _delete_batched(table: str, where: str, params: dict, limit: int) -> int:
             return done
 
 
-def apply(p: dict) -> None:
+def apply(p: dict, *, artifacts_only: bool = False) -> int:
     for i, bid in enumerate(p["prune_runs"], 1):
         counts = {t: _delete_batched(t, "backtest_id = :b", {"b": bid}, ROW_BATCH) for t in RUN_SCOPED_TABLES}
         with engine.begin() as conn:
@@ -131,21 +135,36 @@ def apply(p: dict) -> None:
                               "WHERE completed_backtest_id = :b"), {"b": bid})
         print(f"[{i}/{len(p['prune_runs'])}] {bid[:24]} {counts}", flush=True)
     ids = p["prune_artifacts"]
+    deleted = 0
+    artifact_where = "artifact_id IN :ids"
+    if artifacts_only:
+        artifact_where += (
+            " AND NOT EXISTS (SELECT 1 FROM backtest_candidates AS candidate "
+            "WHERE candidate.input_artifact_id = backtest_input_artifacts.artifact_id)"
+            " AND NOT EXISTS (SELECT 1 FROM backtest_runs_v2 AS run "
+            "WHERE run.snapshot_id = backtest_input_artifacts.snapshot_id "
+            "AND run.status IN ('queued', 'running'))"
+        )
     for i in range(0, len(ids), ARTIFACT_BATCH):
         with engine.begin() as conn:
-            conn.execute(_in("DELETE FROM backtest_input_artifacts WHERE artifact_id IN :ids", "ids"),
-                         {"ids": ids[i:i + ARTIFACT_BATCH]})
+            result = conn.execute(_in(f"DELETE FROM backtest_input_artifacts WHERE {artifact_where}", "ids"),
+                                  {"ids": ids[i:i + ARTIFACT_BATCH]})
+            deleted += result.rowcount
         if (i // ARTIFACT_BATCH) % 25 == 0:
             print(f"artifacts {min(i + ARTIFACT_BATCH, len(ids))}/{len(ids)}", flush=True)
-    print("delete done (disk is not returned until --optimize)")
+    print(f"deleted_artifacts={deleted}", flush=True)
+    return deleted
 
 
-def optimize() -> None:
-    for table in OPTIMIZE_TABLES:
+def optimize(tables: tuple[str, ...] = OPTIMIZE_TABLES) -> None:
+    for table in tables:
         print(f"OPTIMIZE {table} ...", flush=True)
         with engine.connect() as conn:
-            for line in conn.execute(text(f"OPTIMIZE TABLE {table}")):
+            result = conn.execute(text(f"OPTIMIZE TABLE {table}")).all()
+            for line in result:
                 print("  ", tuple(line))
+        if any(row[2] == "error" for row in result) or not any(row[2:] == ("status", "OK") for row in result):
+            raise RuntimeError(f"OPTIMIZE TABLE {table} failed")
 
 
 def main() -> int:
@@ -154,19 +173,21 @@ def main() -> int:
     ap.add_argument("--protect", action="append", default=[], metavar="BACKTEST_ID",
                     help="extra backtest_id to keep (repeatable)")
     ap.add_argument("--apply", action="store_true", help="actually delete (default is dry-run)")
+    ap.add_argument("--artifacts-only", action="store_true",
+                    help="preserve all candidate and trade evidence; prune only unreferenced input artifacts")
     ap.add_argument("--optimize", action="store_true",
                     help="OPTIMIZE TABLE afterwards; needs free disk ~ remaining table size, locks each table")
     args = ap.parse_args()
 
     with engine.connect() as conn:
-        p = plan(conn, args.keep_days, set(args.protect))
+        p = plan(conn, args.keep_days, set(args.protect), artifacts_only=args.artifacts_only)
         report(conn, p)
     if not args.apply:
         print("dry-run only; pass --apply to delete")
         return 0
-    apply(p)
+    apply(p, artifacts_only=args.artifacts_only)
     if args.optimize:
-        optimize()
+        optimize(("backtest_input_artifacts",) if args.artifacts_only else OPTIMIZE_TABLES)
     return 0
 
 

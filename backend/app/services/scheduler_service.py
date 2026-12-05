@@ -35,6 +35,8 @@ from app.services.registry.data_source import (
     DEFAULT_RECOMMENDATION_DATA_SOURCE,
 )
 from app.services.scheduler_pure import (  # noqa: F401,E402  re-export (split)
+    BACKTEST_ARTIFACT_PRUNE_CRON,
+    BACKTEST_ARTIFACT_PRUNE_TASK_ID,
     BLOCK_TRADE_BACKUP_CRON,
     DATA_FRESHNESS_CRON,
     DATA_QUALITY_CHECKS,
@@ -49,6 +51,7 @@ from app.services.scheduler_pure import (  # noqa: F401,E402  re-export (split)
     DATA_HEALTH_SNAPSHOT_CRON,
     DATA_HEALTH_SNAPSHOT_TASK_ID,
     TASK_TYPE_DATA_HEALTH_SNAPSHOT,
+    TASK_TYPE_BACKTEST_ARTIFACT_PRUNE,
     ROLLING_R12_CRON,
     ROLLING_R12_TASK_ID,
     TASK_TYPE_ROLLING_R12,
@@ -849,6 +852,11 @@ def _ensure_rolling_r12_task() -> None:
                         TASK_TYPE_ROLLING_R12, ROLLING_R12_CRON)
 
 
+def _ensure_backtest_artifact_prune_task() -> None:
+    _ensure_simple_task(BACKTEST_ARTIFACT_PRUNE_TASK_ID, "每月清理未引用的回测输入文件",
+                        TASK_TYPE_BACKTEST_ARTIFACT_PRUNE, BACKTEST_ARTIFACT_PRUNE_CRON)
+
+
 def _ensure_research_cache_task() -> None:
     _ensure_simple_task(KPL_LIST_TASK_ID, "研究缓存：开盘啦涨停榜 kpl_list 每交易日增量补齐（23:30，上游发布晚）",
                         TASK_TYPE_RESEARCH_CACHE_REFRESH, KPL_LIST_CRON)
@@ -921,6 +929,38 @@ def _run_rolling_r12(db, payload: dict | None = None) -> dict:
     out["expired_alerts"] = expired
     out["reemitted_alerts"] = reemit_persistent(db)  # 每个交易日 22:30：条件还在就重发（读结果文件，不重算）
     return out
+
+
+def _run_backtest_artifact_prune(db, *, trigger_source: str) -> dict[str, Any]:
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from app.services.schedule_gate import CST
+
+    now = datetime.now(CST)
+    if trigger_source == "schedule":
+        if now.hour >= 6:
+            return {"status": "skipped", "summary_text": "已过夜间维护窗口"}
+        month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        month_start_utc = month_start.astimezone(timezone.utc).replace(tzinfo=None)
+        completed = db.scalar(select(ScheduledTaskRun.task_run_id).where(
+            ScheduledTaskRun.task_id == BACKTEST_ARTIFACT_PRUNE_TASK_ID,
+            ScheduledTaskRun.status == "completed",
+            ScheduledTaskRun.finished_at >= month_start_utc,
+        ).limit(1))
+        if completed:
+            return {"status": "skipped", "summary_text": "本月回测输入文件清理已完成"}
+    script = Path(__file__).resolve().parents[2] / "scripts" / "prune_backtest_artifacts.py"
+    process = subprocess.run(
+        [sys.executable, str(script), "--artifacts-only", "--apply", "--optimize"],
+        capture_output=True, text=True, timeout=2400, check=False,
+    )
+    result = {"stdout_tail": process.stdout[-3000:]}
+    if process.returncode:
+        return {**result, "status": "failed", "summary_text": "回测输入文件清理失败",
+                "error": process.stderr[-1000:] or f"退出码 {process.returncode}"}
+    return {**result, "status": "completed", "summary_text": "回测输入文件清理完成"}
 
 
 def _ensure_stock_identity_task() -> None:
@@ -1143,6 +1183,7 @@ def ensure_scheduled_task_registrations() -> None:
     _ensure_strategy_profile_task()
     _ensure_health_snapshot_task()
     _ensure_rolling_r12_task()
+    _ensure_backtest_artifact_prune_task()
     _ensure_research_cache_task()
     _ensure_qvix_task()
     _ensure_midterm_basic_task()
@@ -1207,7 +1248,7 @@ def _execute_task(
         task_type = task.task_type
         task_run_id = start_task_run(db, task, trigger_source=trigger_source).task_run_id
 
-        if trigger_source == "schedule":
+        if trigger_source == "schedule" and task_type != TASK_TYPE_BACKTEST_ARTIFACT_PRUNE:
             from app.services.schedule_gate import schedule_skip_reason
             from app.services.tushare_client import is_open_trade_date
 
@@ -1268,6 +1309,8 @@ def _execute_task(
                 result = _run_data_health_snapshot(db, payload)
             elif task_type == TASK_TYPE_ROLLING_R12:
                 result = _run_rolling_r12(db, payload)
+            elif task_type == TASK_TYPE_BACKTEST_ARTIFACT_PRUNE:
+                result = _run_backtest_artifact_prune(db, trigger_source=trigger_source)
             elif task_type == TASK_TYPE_RESEARCH_CACHE_REFRESH:
                 result = _refresh_kpl_list_cache(task_id)
             elif task_type == TASK_TYPE_QVIX_REFRESH:

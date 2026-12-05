@@ -138,6 +138,11 @@ TASK_TYPE_ROLLING_R12 = "rolling_r12_recompute"
 ROLLING_R12_TASK_ID = "rolling_r12_monthly"
 ROLLING_R12_CRON = "30 22 * * mon-fri"
 
+# 每月 03:20 执行一次。机器休眠或作业失败时，后续夜间继续尝试。
+TASK_TYPE_BACKTEST_ARTIFACT_PRUNE = "backtest_artifact_prune"
+BACKTEST_ARTIFACT_PRUNE_TASK_ID = "backtest_artifact_prune_monthly"
+BACKTEST_ARTIFACT_PRUNE_CRON = "20 3 * * *"
+
 # 研究缓存日更（开盘啦涨停榜 kpl_list，data/research_cache/kpl_list/kpl_YYYY.parquet）。
 # 上游当日榜单发布时间不固定（实测 16:00 之后、常常 22:20 仍返回空、有时到 23:30 之后才出），此前没有任何
 # 定时任务调用 fetch_kpl_list.py，只能靠手工补，缓存一度停在 10-21（滞后 15 个交易日），巡检长期挂黄。
