@@ -39,8 +39,9 @@ def load_rows(connection, query) -> arrow.Table:
     return arrow.Table.from_pylist([dict(row) for row in connection.execute(query).mappings()], schema=SCHEMA)
 
 
-def read_archive(path: Path, day: str) -> arrow.Table:
-    archived = parquet.ParquetFile(path).read()
+def read_archive(path: Path, day: str, *, contents: bytes | None = None) -> arrow.Table:
+    source = path if contents is None else arrow.BufferReader(contents)
+    archived = parquet.ParquetFile(source).read()
     if archived.schema != SCHEMA or archived.num_rows == 0:
         raise ValueError(f"{path}: 归档结构或行数异常")
     if set(archived["trade_date"].to_pylist()) != {day}:
