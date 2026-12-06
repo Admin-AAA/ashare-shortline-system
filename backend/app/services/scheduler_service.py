@@ -280,11 +280,11 @@ async def _late_repair_repick(db, task_id: str) -> dict[str, Any]:
             out["recommendation"] = {k: rec.get(k) for k in (
                 "related_run_ids", "strategy_runs", "strategy_count", "completed_count", "recommended_count", "final_run")}
             final_status = str((rec.get("final_run") or {}).get("status") or "failed")
-            out["status"] = "completed" if final_status == "completed" else "failed"
+            out["status"] = final_status if final_status in {"completed", "skipped"} else "failed"
         else:
             out["status"] = "completed"
         still = out.get("midlong_repair", {}).get("still_error") or []
-        if out["status"] != "completed" or still:
+        if out["status"] not in {"completed", "skipped"} or still:
             from app.core.alerts import emit_alert
 
             emit_alert("late_repick_failed", trade_date,
@@ -2580,11 +2580,18 @@ async def _run_postclose_pipeline(db, payload: dict) -> dict[str, Any]:
         }
         recommendation = await _run_standalone_recommendations(db, recommendation_payload)
         run_id = str(recommendation.get("related_run_id") or "")
+        final_run = recommendation["final_run"]
+        if final_run.get("status") == "skipped":
+            _plap("recommendation")
+            return {"status": "skipped", "trade_date": trade_date, "sync": sync_result,
+                    "readiness": readiness, "aux_refresh": aux_refresh, "indicator_fill": indicator_fill,
+                    "midterm_picks": midterm_picks, "outcome": outcome, "recommendation": recommendation,
+                    "pipeline_timings_seconds": pipeline_timings,
+                    "summary_text": recommendation["summary_text"]}
         if not run_id:
             # 全部策略都被数据就绪闸门拦下时也没有 Run ID：把原因带出来，别只写「未返回 Run ID」
             why = str((recommendation.get("final_run") or {}).get("error") or "")
             raise RuntimeError("盘后单策略正式推荐未返回任何 Run ID" + (f"：{why}" if why else ""))
-        final_run = recommendation["final_run"]
         _plap("recommendation")
     except Exception as exc:
         _plap("recommendation")
@@ -2836,8 +2843,17 @@ def _gate_standalone_payloads(db, payload: dict, items: list[dict[str, Any]],
     if not items:
         return items
     from app.services import strategy_data_readiness as sdr
+    from app.services.live_strategy_circuit import PAUSED_STATUS, evaluate_circuit
 
     trade_date = _standalone_gate_date(payload)
+    ids = {item["single_skill_id"] for item in items} & sdr.SHORT_DEPS.keys()
+    if ids:
+        paused = evaluate_circuit(ids, _latest_allowed_bar_date(), signal_date=trade_date)
+        strategy_runs.extend({"skill_id": sid, "status": PAUSED_STATUS, "trade_date": trade_date}
+                             for sid in sorted(paused))
+        items = [item for item in items if item["single_skill_id"] not in paused]
+        if not items:
+            return items
     try:
         gate = sdr.ReadinessGate(db, trade_date)
         verdicts = {item["single_skill_id"]: gate.check(item["single_skill_id"], "short") for item in items}
@@ -2954,7 +2970,9 @@ async def _run_standalone_recommendations(db, payload: dict) -> dict[str, Any]:
     # 出票全部落库后再并发挂 LLM 风险备注：只写 agent_summary_json / risk_tags_json，
     # 不改分不删票。单只票约 100s，串行会显著拉长流水线，这里并发跑且失败只记日志。
     await _attach_risk_notes_concurrently(strategy_runs)
-    failed = [r for r in strategy_runs if r.get("status") != "completed"]
+    from app.services.live_strategy_circuit import PAUSED_STATUS
+
+    failed = [r for r in strategy_runs if r.get("status") not in {"completed", PAUSED_STATUS}]
     if failed:
         try:
             from app.core.alerts import emit_alert
@@ -2971,9 +2989,9 @@ async def _run_standalone_recommendations(db, payload: dict) -> dict[str, Any]:
         (r["run_id"] for r in strategy_runs if r.get("run_id")), ""
     )
     final_run = {
-        "status": "completed" if completed else "failed",
+        "status": "completed" if completed else "failed" if failed else "skipped",
         "recommended_count": total_recs,
-        "error": None if completed else (
+        "error": None if completed or not failed else (
             "；".join(
                 (f"{r['skill_id']}: {r['error']}" if len(strategy_runs) > 1 else str(r["error"]))
                 for r in strategy_runs if r.get("error")
@@ -2988,7 +3006,8 @@ async def _run_standalone_recommendations(db, payload: dict) -> dict[str, Any]:
         "completed_count": len(completed),
         "recommended_count": total_recs,
         "final_run": final_run,
-        "summary_text": f"单策略正式推荐 {len(completed)}/{len(payloads)} 个策略完成，共 {total_recs} 条",
+        "summary_text": ("实盘熔断暂停本次全部单策略出票" if not completed and not failed else
+                         f"单策略正式推荐 {len(completed)}/{len(payloads)} 个策略完成，共 {total_recs} 条"),
     }
 
 
@@ -3103,11 +3122,14 @@ def _missing_standalone_strategies(db, trade_date: str) -> list[str]:
     """trade_date 当天缺 completed formal 单策略批次的有效策略（排序）。取不到信息（假库/异常）时返回空 = 不触发。"""
     try:
         from app.services.standalone_strategies import standalone_strategy_ids
+        from app.services.live_strategy_circuit import paused_on
+        from app.services.strategy_data_readiness import SHORT_DEPS
         from app.services.workbench_service import sync_skills
 
         expected = set(standalone_strategy_ids(sync_skills(db)))
         if not expected:
             return []
+        expected -= paused_on(db, expected & SHORT_DEPS.keys(), trade_date)
         done = _completed_standalone_runs(db, {"trade_date_override": trade_date})
         return sorted(expected - set(done))
     except Exception:  # noqa: BLE001 - 核对失败不影响原有安全网判断
@@ -3237,6 +3259,9 @@ async def _safety_net_run(db, payload: dict) -> dict:
     except Exception as exc:  # noqa: BLE001 - logged or recorded, non-blocking by design
         result = {"error": str(exc)}
     run_id = str(result.get("related_run_id") or "")
+    if (result.get("final_run") or {}).get("status") == "skipped":
+        return {**result, "status": "skipped", "skipped": True, "outcome": outcome_result,
+                "midlong_repair": midlong}
     if not run_id:
         return {
             "status": "failed",

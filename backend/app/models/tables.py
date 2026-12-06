@@ -78,6 +78,7 @@ from app.models.datasource import (  # noqa: F401,E402
     ApiRequestMetric,
 )
 from app.models.strategy import (  # noqa: F401,E402
+    LiveStrategyPause,
     SkillRegistry,
     SkillVersion,
     StrategyVersion,

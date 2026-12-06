@@ -41,6 +41,21 @@ class SkillRegistry(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow_naive)
 
 
+class LiveStrategyPause(Base):
+    __tablename__ = "live_strategy_pauses"
+    __table_args__ = (UniqueConstraint("strategy_id", "trigger_month", name="uq_live_strategy_pause_month"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    strategy_id: Mapped[str] = mapped_column(String(80))
+    trigger_month: Mapped[str] = mapped_column(String(7))
+    paused_from: Mapped[str] = mapped_column(String(10))
+    paused_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow_naive)
+    evidence_json: Mapped[str] = mapped_column(Text)
+    resumed_from: Mapped[str | None] = mapped_column(String(10))
+    resumed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    resume_reason: Mapped[str | None] = mapped_column(Text)
+
+
 class SkillVersion(Base):
     __tablename__ = "skill_versions"
 

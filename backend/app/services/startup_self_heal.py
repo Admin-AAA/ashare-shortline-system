@@ -584,6 +584,8 @@ def _try_repick_missed_output(db: Session, days: list[str], now: datetime,
         st = daily_output_status(db, trade_date, now=now.replace(tzinfo=None))
         if st.get("ok"):
             return {"status": "skipped", "reason": "already_completed", "trade_date": trade_date}
+        if st.get("status") == "paused":
+            return {"status": "skipped", "reason": "live_strategy_paused", "trade_date": trade_date}
     except Exception as exc:  # noqa: BLE001 - 前置判定失败不阻塞自愈其余动作
         _safe_rollback(db)
         return {"status": "skipped", "reason": "precheck_error",

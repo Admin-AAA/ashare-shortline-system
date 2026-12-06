@@ -6,7 +6,7 @@ import pytest
 from app.db.alembic_runtime import get_alembic_health, upgrade_database
 
 
-HEAD_REVISION = "0037_daily_kbars_market_trend_index"
+HEAD_REVISION = "0038_live_strategy_pauses"
 
 
 def test_upgrade_database_creates_schema_and_is_idempotent() -> None:
@@ -20,6 +20,7 @@ def test_upgrade_database_creates_schema_and_is_idempotent() -> None:
     assert "recommendation_runs" in tables
     assert "recommendation_reconstruction_batches" in tables
     assert "recommendation_collection_seals" in tables
+    assert "live_strategy_pauses" in tables
     assert "alembic_version" in tables
     assert first.current_revision == second.current_revision
     assert first.current_revision == HEAD_REVISION

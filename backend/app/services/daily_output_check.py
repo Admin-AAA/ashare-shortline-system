@@ -148,24 +148,27 @@ def classify_midlong(stored: dict[str, Any], trade_date: str, now: _dt.datetime,
 
 def daily_output_status(db, trade_date: str, now: _dt.datetime | None = None) -> dict[str, Any]:
     """now：北京时间 naive，默认当前。决定晚发布数据的策略是「待数据」还是「失败」。"""
-    from app.services import midterm_service as ms
-
-    from app.services.strategy_data_readiness import blocked_on
+    from app.services.live_strategy_circuit import paused_on
+    from app.services.strategy_data_readiness import SHORT_DEPS, blocked_on
 
     now = now or _dt.datetime.now(CN_TZ).replace(tzinfo=None)
     expected = expected_short_strategies(db, trade_date)
     done = _live_short_runs(db, trade_date)
-    short_missing = sorted(set(expected) - set(done))
+    paused = paused_on(db, (set(expected) - set(done)) & SHORT_DEPS.keys(), trade_date)
+    short_missing = sorted(set(expected) - set(done) - paused)
     mid = classify_midlong(_midlong_status(trade_date)["stored"], trade_date, now,
                            expected_midlong_strategies(trade_date))
     # 出票前数据就绪闸门拦下的策略（output/strategy_readiness/<日期>.json 里仍是未就绪）：同样算没出票，原因单列
     blocked = blocked_on(trade_date)
     short_not_ready = [sid for sid in short_missing if sid in blocked]
     short_missing_other = [sid for sid in short_missing if sid not in blocked]
-    ok = not short_missing and not mid["missing"] and not mid["data_error"] and not mid["data_not_ready"]
+    failed = bool(short_missing or mid["missing"] or mid["data_error"] or mid["data_not_ready"])
+    status = "failed" if failed else "paused" if paused else "pending" if mid["pending"] else "ok"
     reasons = []
     if short_missing_other:
         reasons.append(f"短线缺实盘出票：{','.join(short_missing_other)}")
+    if paused:
+        reasons.append(f"短线实盘熔断暂停：{','.join(sorted(paused))}")
     not_ready = short_not_ready + mid["data_not_ready"]
     if not_ready:
         reasons.append("数据未就绪、当天没出票：" + "；".join(f"{sid}（{blocked.get(sid) or '缺数据'}）" for sid in not_ready))
@@ -178,10 +181,11 @@ def daily_output_status(db, trade_date: str, now: _dt.datetime | None = None) ->
     return {
         "trade_date": trade_date,
         "checked_at": now.isoformat(timespec="seconds"),
-        "ok": ok,
-        "status": "failed" if not ok else ("pending" if mid["pending"] else "ok"),
+        "ok": not failed and not paused,
+        "status": status,
         "short_expected": len(expected),
-        "short_done": len(expected) - len(short_missing),
+        "short_done": len(expected) - len(paused) - len(short_missing),
+        "short_paused": sorted(paused),
         "short_missing": short_missing,
         "short_recommended": sum(v["recommended_count"] for v in done.values()),
         "midlong_missing": mid["missing"],
