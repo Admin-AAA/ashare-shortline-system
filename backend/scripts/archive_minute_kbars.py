@@ -44,7 +44,7 @@ def read_archive(path: Path, day: str, *, contents: bytes | None = None) -> arro
     archived = parquet.ParquetFile(source).read()
     if archived.schema != SCHEMA or archived.num_rows == 0:
         raise ValueError(f"{path}: 归档结构或行数异常")
-    if set(archived["trade_date"].to_pylist()) != {day}:
+    if set(compute.unique(archived["trade_date"]).to_pylist()) != {day}:
         raise ValueError(f"{path}: 归档日期与文件名不一致")
     if not set(compute.unique(archived["freq"]).to_pylist()).issubset(ARCHIVED_FREQUENCIES):
         raise ValueError(f"{path}: 归档包含其他分钟频率")

@@ -20,6 +20,26 @@
 
 全量清理在 2026-12-06 完成。四种频率共归档并删除 49,779,590 行。复核通过全部 1,079 份 Parquet 的 SHA-256、归档前后历史时间戳和 3,552 项时态检查。MySQL 重建后保留 7,932,254 行 `1min` 数据。`minute_kbars` 分配空间从 10.631 GiB 降至 1.472 GiB。验收时磁盘可用空间为 93.87 GB，距 140 GB 尚差 46.13 GB。核验记录见 `output/launch-readiness-20261205/minute-archive-completed.json`。
 
+## 生成和核验归档清单
+
+从仓库的 `backend` 目录生成清单。清单记录每份 Parquet 的字节数和 SHA-256，并汇总四种频率的行数。已有清单内容一致时，命令报告 `created=false`，内容有差异时保留原文件并退出。
+
+```sh
+ASHARE_DATABASE_URL=sqlite:// .venv/bin/python -m scripts.minute_archive_manifest create \
+  --manifest ../output/minute-archive-manifest.json
+```
+
+用已有清单核验归档或归档副本。核验输出列出 `missing`、`extra` 和 `changed` 文件。文件全部匹配时，命令再核对字节和行数汇总。任意一项有差异时，命令返回非零退出状态。核验不写入清单或归档。
+
+```sh
+ASHARE_DATABASE_URL=sqlite:// .venv/bin/python -m scripts.minute_archive_manifest verify \
+  --manifest ../output/minute-archive-manifest.json
+```
+
+两个子命令都支持 `--archive-dir`，默认使用 `backend/data/archive/minute_kbars`。原有归档应保留原始清单作为核验依据。新清单可直接传给 `restore_minute_archive` 的 `--manifest`。
+
+2026-12-08 的现场核验覆盖 1,079 份归档文件、49,779,590 行和 971,446,955 字节。生成的新清单与原清单内容相同。使用新清单将 2026-08-03 的 256,512 行恢复到独立 SQLite，全部 12 个字段核对通过。运行结果保存在 `output/launch-readiness-20261205/minute-archive-manifest-cli-*.json`。清单和恢复定向测试 8 项通过，全量回归 4,532 项通过、25 项跳过。
+
 ## 恢复单日归档
 
 使用原始归档清单中的文件名、文件大小和 SHA-256。恢复命令由 `backend/scripts/restore_minute_archive.py` 提供。它校验实际读取的 Parquet，在事务中写入独立 SQLite，再逐行比较全部字段。已有数据库与归档完全一致时，命令报告新增零行。已有数据库内容不一致时，命令报告错误并保留原记录。
