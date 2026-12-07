@@ -3938,6 +3938,38 @@ def _realize_query(db, code: str, signal_date: str, hold: int) -> dict[str, Any]
     return _realize_rows(rows, hold)
 
 
+def mark_to_cutoff(db, code: str, signal_date: str, cutoff: str) -> dict[str, Any]:
+    """按 cutoff 当日收盘盯市：信号日之后、cutoff 及之前的日K，扣与 _realize_rows 相同的往返成本。
+
+    R12 滚动指标只把「卖出日 ≤ cutoff」的笔算进每笔收益，截止日仍持仓的笔被排除在外。
+    下跌期里拖到截止日还没卖出的往往正是亏损票，排除它们会让每笔收益系统性偏高
+    （§1069：只算截止日前卖出的 182 笔 +3.97%/笔，加上截止日后才卖出的 64 笔变 -2.20%/笔）。
+    这里给这些笔一个与已平仓同口径的读数：复权链与 _realize_rows 同源（同样跳过入场日自身的
+    pct_chg、同样用 open/close 比折算入场价），成本同样扣 MIDTERM_ROUND_TRIP_COST。
+
+    刻意不用 _realize_rows 的 holding 分支：那里的 mark_date 是库内最新一根日K，
+    会晚于 cutoff，等于把截止日之后的价格信息带进「近 12 个月」这个窗口。
+    """
+    rows = db.execute(text(
+        _BAR_SQL + "WHERE k.code=:c AND k.trade_date>:d AND k.trade_date<=:cut AND k.close>0 "
+                   "ORDER BY k.trade_date"),
+        {"c": code, "d": signal_date, "cut": cutoff}).all()
+    if not rows:
+        return {"status": "pending", "ret": None, "mark_date": None}
+    e = rows[0]
+    if e.up_limit and e.open >= e.up_limit - 0.005:
+        return {"status": "skipped", "ret": None, "mark_date": None, "reason": "开盘涨停买不进"}
+    if not e.open or not e.close:
+        return {"status": "pending", "ret": None, "mark_date": None}
+    tri = 1.0
+    for r in rows[1:]:
+        tri *= 1 + (r.pct_chg or 0) / 100
+    ret = tri / (e.open / e.close) - 1 - MIDTERM_ROUND_TRIP_COST
+    return {"status": "mark", "ret": round(ret * 100, 2), "entry_date": e.trade_date,
+            "mark_date": rows[-1].trade_date, "days": len(rows) - 1,
+            "entry_price": e.open, "mark_price": rows[-1].close}
+
+
 def _positive_price(bar: Any, name: str) -> float | None:
     """日K价格只接受正数。0 是停牌占位或字段缺失，不能当成最低价算出 -100%。"""
     raw = getattr(bar, name, None)

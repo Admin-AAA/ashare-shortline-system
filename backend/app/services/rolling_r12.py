@@ -289,13 +289,22 @@ def midlong_window_stats(db, staging: Path, window_start: str, cutoff: str) -> d
 
     _load_batch 按库里最新日K结算，重算时已经过了 cutoff 好几天，卖出日在 cutoff 之后的笔也会是 closed；
     这些笔到截止日还在持有，算作 open，不进每笔收益（2026-11 PR #56 审查发现原来混进去了）。
-    它们的收益单列在 sold_after_cutoff，只展示、不判正负。"""
+    它们的收益单列在 sold_after_cutoff，只展示、不判正负。
+
+    「不进正负判定」是删失偏差的来源：下跌期里拖到截止日还没卖出的往往正是亏损票，把它们排除掉，
+    每笔收益会系统性偏高（§1069：只算截止日前卖出的 182 笔 +3.97%/笔，加上截止日后才卖出的
+    64 笔变 -2.20%/笔）。所以另算一个 mtm 口径：截止日仍持仓的笔按 cutoff 收盘盯市、扣同一往返成本，
+    与已平仓同口径。verdict 保持原语义（只判已平仓），mtm 单独给 verdict_mtm，
+    两者不一致时置 verdict_divergent，告警同时覆盖两个口径。"""
     from app.services import midterm_service as ms
 
     rets: dict[str, list[float]] = {sid: [] for sid in ms.STRATEGIES}
     pairs: dict[str, list[tuple[str, float]]] = {sid: [] for sid in ms.STRATEGIES}
     late: dict[str, list[float]] = {sid: [] for sid in ms.STRATEGIES}
     opened: dict[str, int] = {sid: 0 for sid in ms.STRATEGIES}
+    # 截止日仍持仓的笔：按 cutoff 盯市的收益；进不了盯市的（未入场/开盘涨停）单列，不算 0%
+    mtm: dict[str, list[float]] = {sid: [] for sid in ms.STRATEGIES}
+    mtm_unpriced: dict[str, int] = {sid: 0 for sid in ms.STRATEGIES}
     for f in sorted(staging.glob("*.json")):
         b = ms._load_batch(db, f)
         sid = b["strategy_id"]
@@ -306,17 +315,49 @@ def midlong_window_stats(db, staging: Path, window_start: str, cutoff: str) -> d
                 if str(p.get("exit_date") or "")[:10] <= cutoff:
                     rets[sid].append(float(p["ret"]))
                     pairs[sid].append((str(p["exit_date"])[:10], float(p["ret"])))
-                else:
-                    late[sid].append(float(p["ret"]))
-                    opened[sid] += 1
+                    continue
+                late[sid].append(float(p["ret"]))
+                opened[sid] += 1
             elif p.get("status") in ("holding", "pending"):
                 opened[sid] += 1
+            else:
+                continue
+            # 走到这里的都是截止日仍未平仓的笔：closed 但卖出日晚于 cutoff，或仍 holding/pending
+            code = p.get("code")
+            if db is None or not code:
+                # 单测用 fake db / 缺 code：不算盯市，保持原有 open 计数语义
+                mtm_unpriced[sid] += 1
+                continue
+            try:
+                marked = ms.mark_to_cutoff(db, code, b["signal_date"], cutoff)
+            except Exception:  # noqa: BLE001 - 盯市失败不能影响已平仓口径，只记为未定价
+                logger.warning("R12 盯市失败 %s %s %s", sid, code, b["signal_date"], exc_info=True)
+                mtm_unpriced[sid] += 1
+                continue
+            if marked.get("ret") is None:
+                mtm_unpriced[sid] += 1
+            else:
+                mtm[sid].append(float(marked["ret"]))
     out = {}
     for sid, rr in rets.items():
         lt = late[sid]
+        base = trade_stats(rr, opened[sid], pairs[sid])
+        held = mtm[sid]
+        # 含持仓口径：已平仓 + 截止日盯市，笔数与每笔都可比
+        combined = trade_stats(rr + held, opened[sid], pairs[sid])
+        divergent = (base["verdict"] in ("positive", "negative")
+                     and combined["verdict"] in ("positive", "negative")
+                     and base["verdict"] != combined["verdict"])
         out[sid] = {"name": ms.STRATEGIES[sid].get("name", sid), "horizon": ms.STRATEGIES[sid].get("horizon"),
-                    "hold_days": ms._hold(sid), **trade_stats(rr, opened[sid], pairs[sid]),
-                    "sold_after_cutoff": {"n": len(lt), "avg": round(sum(lt) / len(lt), 2) if lt else None}}
+                    "hold_days": ms._hold(sid), **base,
+                    "sold_after_cutoff": {"n": len(lt), "avg": round(sum(lt) / len(lt), 2) if lt else None},
+                    "mtm": {"n": len(held), "unpriced": mtm_unpriced[sid],
+                            "avg": round(sum(held) / len(held), 2) if held else None,
+                            "win_rate": round(sum(1 for r in held if r > 0) / len(held) * 100, 1) if held else None},
+                    "with_held": {"n": combined["n"], "avg": combined["avg"], "median": combined["median"],
+                                  "win_rate": combined["win_rate"], "pf": combined["pf"],
+                                  "verdict": combined["verdict"]},
+                    "verdict_divergent": divergent}
     return out
 
 
@@ -516,6 +557,8 @@ def verdict_summary(midlong: dict[str, Any], short: dict[str, Any]) -> dict[str,
 def method_text(short: dict[str, Any]) -> str:
     return ("中长线：现行生产选股代码重放（开每日上限），财报/分红/回购/业绩预告/股权激励草案优先读本地库与事件存档，本地未覆盖的日期才走网关；"
             "只算窗口内信号、卖出日 ≤ 截止日的笔，扣 0.27%（税费 0.07% + 滑点 0.20%）；截止日后才卖出的笔算持有中，收益另列「最近已卖出」（sold_after_cutoff）作预警，不进正负判定。"
+            "另给 mtm / with_held 口径：截止日仍持仓的笔按 cutoff 收盘盯市、扣同一往返成本（未入场或开盘涨停买不进的单列 unpriced，不摊 0%），"
+            "with_held = 已平仓 + 盯市；verdict 仍只判已平仓，两者结论相反时 verdict_divergent=true 并单独告警。"
             f"短线：{short['replay_coverage_end']}（来源 {short['replay_coverage_end_source']}）及以前只用历史重建、"
             "之后只用实盘，两段分开列，已成交且卖出日 ≤ 截止日的净收益（未成交不摊 0%），截止日后才卖出的按段另列 sold_after_cutoff。"
             "样本 < 30 笔不判正负")
@@ -591,6 +634,9 @@ def run_monthly(db, *, force: bool = False, now: _dt.datetime | None = None,
     if out_root is None:
         LATEST.write_text(payload, encoding="utf-8")
     neg = [sid for sid, v in {**midlong, **short["strategies"]}.items() if v["verdict"] == "negative"]
+    # 删失偏差预警：只判已平仓时为正、把截止日仍持仓的笔算进来就转负（或反过来）。
+    # 这类策略的 verdict 单独看是「正」，靠的是排除掉还没卖出的票，必须单独告警。
+    divergent = [sid for sid, v in midlong.items() if v.get("verdict_divergent")]
     try:
         from app.core.alerts import emit_alert
 
@@ -598,6 +644,15 @@ def run_monthly(db, *, force: bool = False, now: _dt.datetime | None = None,
             from app.services.honest_alerts import emit_daily
 
             emit_daily("rolling_r12_negative", cutoff, f"近12个月（截止 {cutoff}）每笔转负的现役策略：{','.join(neg)}")
+        if divergent:
+            from app.services.honest_alerts import emit_daily
+
+            detail = "; ".join(
+                f"{sid}（已平仓 {midlong[sid]['n']} 笔 {midlong[sid]['avg']:+.2f}% → "
+                f"含持仓 {midlong[sid]['with_held']['n']} 笔 {midlong[sid]['with_held']['avg']:+.2f}%）"
+                for sid in divergent)
+            emit_daily("rolling_r12_censoring_divergent", cutoff,
+                       f"近12个月（截止 {cutoff}）只算已平仓与含截止日持仓结论相反的现役策略：{detail}")
         if incomplete:
             emit_alert("rolling_r12_incomplete", cutoff, f"近12个月滚动重算（截止 {cutoff}）有取数失败日：{doc['replay']['incomplete_days']}")
         if crashed:
@@ -639,11 +694,17 @@ LABEL_LOTTERY = "彩票型：靠少数暴涨，多数时候原地踏步"
 
 
 def _card_row(v: dict[str, Any]) -> dict[str, Any]:
-    """trade_stats 一行 → 策略卡用的近 12 个月字段。trim5_avg 是两头各去 5% 后的均值。"""
+    """trade_stats 一行 → 策略卡用的近 12 个月字段。trim5_avg 是两头各去 5% 后的均值。
+
+    with_held / mtm / verdict_divergent 是删失偏差口径：只算已平仓的 verdict 可能因为
+    排除掉截止日仍持仓的笔而偏高，卡片上要能同时看到含持仓的读数。
+    """
     return {
         "n": v.get("n"), "avg": v.get("avg"), "win": v.get("win_rate"), "pf": v.get("pf"),
         "tot": v.get("tot"), "mdd": v.get("mdd"), "verdict": v.get("verdict"),
         "open": v.get("open"), "median": v.get("median"), "trim_both5": v.get("trim5_avg"),
+        "mtm": v.get("mtm"), "with_held": v.get("with_held"),
+        "verdict_divergent": v.get("verdict_divergent"),
     }
 
 
