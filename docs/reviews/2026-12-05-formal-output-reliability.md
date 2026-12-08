@@ -26,3 +26,20 @@
 - `backend/scripts/shortline_research/fetch_limit_list_d.py` 重试最近空日，验证响应日期并报告尚缺交易日。
 - `backend/app/services/startup_self_heal.py` 把缓存缺口记录为 `incomplete`。
 - `output/launch-readiness-20261205/` 保存 `formal_reliability.json`、修复前后健康与巡检 JSON、两项缓存回填及分钟线探测日志。MySQL 定向回归 64 项通过。全量回归 4,520 通过、25 跳过。
+
+## 短线出票验收命令
+
+在 `backend` 目录运行以下命令。默认使用当前北京时间。`--as-of` 可以指定核验时刻。
+
+```sh
+.venv/bin/python -m scripts.formal_output_reliability
+.venv/bin/python -m scripts.formal_output_reliability --as-of 2026-12-05T23:59:59+08:00
+```
+
+报告读取本地交易日历，选取最近十个已到 22:50 截止时刻的交易日。交易日历有缺口时，命令报错。每个短线策略须有在下一开市日 09:15 前生成的已完成单策略 `formal` run。范围和证据类型均须为 `live_forward`。零推荐的已完成批次计入，报告保留 run ID。四个指定策略使用同一固定分母。
+
+主出票按目标交易日归并。当天任一次 `post_sync_formal_recommendation` 完成即记成功。没有完成记录的交易日记失败，包括没有运行记录的日期。报告保留每种状态的尝试次数，并按交易日计算失败率。CLI 使用 MySQL 只读事务。
+
+截至 2026-12-07，最近 10 个交易日有 **6 天**完成四个策略，当前连续 **6 天**完成。11-24、11-25、11-26 和 11-27 缺 `volume-platform-breakout` 的实盘批次。主出票按交易日的失败率为 **20%（2/10）**，失败日为 11-24 和 11-26。12-05 历史对照复算得到 **5/10** 完整、主出票 **3/10** 失败，与已保存的报告一致。
+
+最新逐日 JSON 保存在 `output/launch-readiness-20261205/formal-output-reliability-cli-20261208.json`。定向测试 3 项通过，覆盖零票、回放和入场截止、重试去重、没有任务记录、22:50 截止及交易日历缺口。后端全量回归 4,544 项通过、25 项跳过。
