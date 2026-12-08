@@ -2795,36 +2795,45 @@ def _standalone_run_payloads(db, payload: dict) -> list[dict[str, Any]]:
     return out
 
 
-def _completed_standalone_runs(db, payload: dict) -> dict[str, dict[str, Any]]:
-    """目标交易日已 completed 的单策略 formal run：{skill_id: {run_id, recommended_count}}。"""
-    try:
-        from sqlalchemy import func, select
-        from app.models.tables import DailyKbar, RecommendationRun
-        from app.services.standalone_strategies import run_skill_ids
+def _completed_standalone_runs(db, payload: dict, *, now: datetime | None = None) -> dict[str, dict[str, Any]]:
+    """实盘窗口内复用按时完成的实盘批次；过期补跑复用已完成的 formal 批次。"""
+    from sqlalchemy import func
 
-        target = str(payload.get("trade_date_override") or "") or str(
-            db.scalar(select(func.max(DailyKbar.trade_date))) or ""
-        )
-        if len(target) == 8 and target.isdigit():
-            target = f"{target[:4]}-{target[4:6]}-{target[6:]}"
+    from app.models.market import DailyKbar
+    from app.services.evidence.live_window import is_before_entry_open
+    from app.services.midterm_live_seal import calendar_next_open
+    from app.services.official_sample_scope import LIVE_FORWARD_SCOPE
+    from app.services.standalone_strategies import run_skill_ids
+
+    now = now or datetime.now(timezone.utc)
+    cutoff = now.astimezone(timezone.utc).replace(tzinfo=None) if now.tzinfo is not None else now
+    try:
+        target = payload.get("trade_date_override") or db.scalar(select(func.max(DailyKbar.trade_date)))
         if not target:
             return {}
-        rows = db.execute(
-            select(RecommendationRun.run_id, RecommendationRun.selected_skills_json, RecommendationRun.recommended_count)
-            .where(
-                RecommendationRun.trade_date == target,
-                RecommendationRun.run_mode == "formal",
-                RecommendationRun.status == "completed",
-            )
-        ).all()
+        target = _standalone_gate_date({"trade_date_override": target})
+        signal = _dt_mod.date.fromisoformat(target)
+        entry = calendar_next_open(target)
+        live_window = is_before_entry_open(signal, cutoff, entry)
+        run = RecommendationRun
+        statement = select(run.run_id, run.selected_skills_json, run.recommended_count, run.actual_generated_at,
+                           run.finished_at).where(run.trade_date == target, run.run_mode == "formal", run.status == "completed")
+        if live_window:
+            statement = statement.where(run.evaluation_scope == LIVE_FORWARD_SCOPE, run.reconstruction_batch_id.is_(None),
+                                        run.evidence_class.is_distinct_from("historical_reconstruction"))
+        rows = db.execute(statement.order_by(run.finished_at.desc(), run.run_id.desc())).all()
     except Exception:  # noqa: BLE001 - 幂等检查失败时按原逻辑全跑
         logger.exception("单策略幂等检查失败，按全量运行")
         return {}
     out: dict[str, dict[str, Any]] = {}
-    for run_id, sel, cnt in rows:
+    for run_id, sel, cnt, generated_at, finished_at in rows:
+        if live_window:
+            stamp = generated_at or finished_at
+            if stamp is None or max(stamp, finished_at or stamp) > cutoff or not is_before_entry_open(signal, stamp, entry):
+                continue
         ids = run_skill_ids(sel)
         if len(ids) == 1:
-            out[ids[0]] = {"run_id": run_id, "recommended_count": int(cnt or 0)}
+            out.setdefault(ids[0], {"run_id": run_id, "recommended_count": int(cnt or 0)})
     return out
 
 def _standalone_gate_date(payload: dict) -> str:
@@ -2920,7 +2929,7 @@ async def _run_standalone_recommendations(db, payload: dict) -> dict[str, Any]:
         raise ValueError(_NO_RUNNABLE_SKILL_MSG)
     timeout = int(payload.get("recommendation_wait_timeout_seconds") or 3600)
     strategy_runs: list[dict[str, Any]] = []
-    # 幂等：同一交易日该策略已有 completed formal run 时跳过（重跑/安全网补跑不重复出票）。
+    # 幂等核对遵循目标交易日的实盘窗口。只派发未完成的策略。
     if not payload.get("force_rerun"):
         done = _completed_standalone_runs(db, payload)
         kept = []
@@ -3253,6 +3262,8 @@ async def _safety_net_run(db, payload: dict) -> dict:
     run_payload["data_source"] = DATA_SOURCE_LOCAL_POOL
     run_payload["skip_aux_refresh"] = True
     run_payload["run_mode"] = "formal"
+    if check.get("missing_strategies"):
+        run_payload["standalone_skill_ids"] = check["missing_strategies"]
 
     try:
         result = await _run_standalone_recommendations(db, run_payload)
