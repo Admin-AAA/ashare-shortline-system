@@ -165,9 +165,18 @@ QVIX_CRON = "10 21 * * mon-fri"
 # 此前只由 scripts/midterm/backfill_longterm.py 手动跑：2026-11-23 体检发现停在 11-11（滞后 8 个交易日，
 # 巡检允许 5），而同一批「研究 parquet」里其余几张已由 21:00 晚补后的重导覆盖。该脚本的 basic_full 阶段
 # 带 STATE 断点、只补缺失日期（weekly=True），增量调用很轻；周六 10:00 跑一次，避开交易时段与上游配额高峰。
+# 周六恒为非交易日，_execute_task 的休市闸门会把每个周六的计划触发记成 skipped（2026-12-05 / 12-12 两次
+# 记录均为「非交易日跳过」），任务自注册以来一次都没真正执行。脚本自己按 trade_cal 取交易日，所以
+# TASK_TYPE_MIDTERM_BASIC_SNAPSHOT 与 backtest_artifact_prune 一样不受休市闸门约束。
 TASK_TYPE_MIDTERM_BASIC_SNAPSHOT = "midterm_basic_snapshot"
 MIDTERM_BASIC_TASK_ID = "midterm_basic_snapshot_weekly"
 MIDTERM_BASIC_CRON = "0 10 * * sat"
+# 不受「非交易日跳过」闸门约束的任务类型：这些任务自身按日历决定取哪些日期（backtest_artifact_prune
+# 按自然月、midterm_basic_snapshot_weekly 按 trade_cal 的周末交易日），计划日休市不影响其正确性。
+SCHEDULE_GATE_EXEMPT_TASK_TYPES = frozenset({
+    TASK_TYPE_BACKTEST_ARTIFACT_PRUNE,
+    TASK_TYPE_MIDTERM_BASIC_SNAPSHOT,
+})
 
 
 # ── 盘中锁利影子链路（只记录不交易，见 intraday_lock_service）────────────────

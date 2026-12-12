@@ -155,3 +155,44 @@ def test_late_preclose_schedule_trigger_records_skip(sqlite_scheduler, monkeypat
     assert calls == []
     [run] = _runs(factory)
     assert run.status == "skipped" and run.summary.startswith("迟到超时跳过")
+
+
+@pytest.fixture()
+def sqlite_basic_snapshot(monkeypatch):
+    engine = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    Base.metadata.create_all(engine, tables=[ScheduledTask.__table__, ScheduledTaskRun.__table__])
+    factory = sessionmaker(bind=engine)
+    monkeypatch.setattr(sched, "SessionLocal", factory)
+    with factory() as db:
+        db.add(
+            ScheduledTask(
+                task_id=sched.MIDTERM_BASIC_TASK_ID,
+                name="周度基本面快照",
+                task_type=sched.TASK_TYPE_MIDTERM_BASIC_SNAPSHOT,
+                cron_expression=sched.MIDTERM_BASIC_CRON,
+                payload_json="{}",
+                enabled=True,
+            )
+        )
+        db.commit()
+    calls: list[str] = []
+    monkeypatch.setattr(sched, "_refresh_midterm_basic", lambda task_id: calls.append(task_id) or {"status": "completed"})
+    return factory, calls
+
+
+def test_weekly_basic_snapshot_runs_on_saturday_holiday(sqlite_basic_snapshot, monkeypatch):
+    """周六恒为非交易日：周度基本面快照按 trade_cal 自己取日期，不受休市闸门拦截。
+
+    2026-12-05 / 12-12 两次计划触发都被记成「非交易日跳过」，basic_2026.parquet 停在 11-27。
+    """
+    factory, calls = sqlite_basic_snapshot
+    monkeypatch.setattr("app.services.tushare_client.is_open_trade_date", lambda day: False)
+    saturday = datetime(2026, 12, 12, 10, 0, tzinfo=CST)
+    sched._execute_task(
+        sched.MIDTERM_BASIC_TASK_ID, trigger_source="schedule", scheduled_at=saturday
+    )
+    assert calls == [sched.MIDTERM_BASIC_TASK_ID]
+    [run] = _runs(factory)
+    assert run.status == "completed"

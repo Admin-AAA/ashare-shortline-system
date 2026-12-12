@@ -52,6 +52,7 @@ from app.services.scheduler_pure import (  # noqa: F401,E402  re-export (split)
     DATA_HEALTH_SNAPSHOT_TASK_ID,
     TASK_TYPE_DATA_HEALTH_SNAPSHOT,
     TASK_TYPE_BACKTEST_ARTIFACT_PRUNE,
+    SCHEDULE_GATE_EXEMPT_TASK_TYPES,
     ROLLING_R12_CRON,
     ROLLING_R12_TASK_ID,
     TASK_TYPE_ROLLING_R12,
@@ -1248,7 +1249,7 @@ def _execute_task(
         task_type = task.task_type
         task_run_id = start_task_run(db, task, trigger_source=trigger_source).task_run_id
 
-        if trigger_source == "schedule" and task_type != TASK_TYPE_BACKTEST_ARTIFACT_PRUNE:
+        if trigger_source == "schedule" and task_type not in SCHEDULE_GATE_EXEMPT_TASK_TYPES:
             from app.services.schedule_gate import schedule_skip_reason
             from app.services.tushare_client import is_open_trade_date
 
