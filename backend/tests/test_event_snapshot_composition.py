@@ -600,6 +600,17 @@ def test_holder_trade_contract_accepts_observed_11_field_schema_and_news_backup_
     ev = ht.completeness_for(env)
     assert ev is not None and ev.limit.truncation_ruled_out
 
+    # teajoin 2026-12-12 实测：13 字段末尾多一个 cur_stage（区间/区间+DE/区间+IN/单股/单日一致）。
+    fields14 = [*ht.documented_fields, "cur_stage"]
+    env = TushareRawEnvelope.from_envelope(
+        api_name="stk_holdertrade", requested_fields="",
+        envelope={"data": {"fields": fields14, "items": [["600960.SH", "20261211", "x", "C", "DE", 1.0, 0.1,
+                                                          None, 1.0, 1.0, 1.0, "20261201", "20261211", "实施"]]}},
+    )
+    ev = ht.completeness_for(env)
+    assert ev is not None and ev.limit.truncation_ruled_out
+    assert ev.field_set.response_fields == tuple(fields14)
+
     news = EVENT_SNAPSHOT_CONTRACTS["news_announcement"]
     fields9 = ["ts_code", "symbol", "name", "title", "ann_type", "ann_date", "ann_time", "url", "source"]
     rows = [["000001.SZ", "000001", "n", "t", "a", "20260901", "", "u", "akshare"]] * 2500

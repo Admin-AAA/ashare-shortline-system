@@ -80,10 +80,19 @@ EVENT_SNAPSHOT_CONTRACTS: Mapping[str, TushareSinglePageEventContract] = {
         ),
         # promax/quantdata 实测（2026-10-19，start/end 30 天窗 2301 行）只回 11 字段，无 begin_date/close_date；
         # 旧 contract 只认 13 字段 → 10-09 后每日 event_provider_unknown_schema、0 行。
-        alternate_field_schemas=((
-            "ts_code", "ann_date", "holder_name", "holder_type", "in_de", "change_vol", "change_ratio",
-            "after_share", "after_ratio", "avg_price", "total_share",
-        ),),
+        # teajoin 实测（2026-12-12，区间/区间+DE/区间+IN/单股/单日五种查询形态字段一致）在 13 字段末尾多一个
+        # cur_stage → 12-08 起每日两次 event_provider_unknown_schema、0 行，postclose_late_data_repair 连续
+        # partial_failed。
+        alternate_field_schemas=(
+            (
+                "ts_code", "ann_date", "holder_name", "holder_type", "in_de", "change_vol", "change_ratio",
+                "after_share", "after_ratio", "avg_price", "total_share",
+            ),
+            (
+                "ts_code", "ann_date", "holder_name", "holder_type", "in_de", "change_vol", "change_ratio",
+                "after_share", "after_ratio", "avg_price", "total_share", "begin_date", "close_date", "cur_stage",
+            ),
+        ),
         documented_single_request_cap=3000,
         documentation_url="https://tushare.pro/document/2?doc_id=175",
     ),
