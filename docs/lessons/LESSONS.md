@@ -2687,3 +2687,30 @@ W3 45/**64.44%**/**PF2.158**/Σ+84.6/**MDD−7.16** —— 三窗仍全部达标
 - 永久规则：一家源 HTTP 成功但没有数据行时，只要链上还有下一家，就继续问；超时、限流、熔断打开、配额跳过、不可回退的参数/客户端错误仍按原来的失败或跳过处理，不要把它们改成空结果。全部源都试完仍然没有行，必须返回空结果，不能升级成 `TushareProviderError`。只钉死一家的 `request_pinned`、翻页的空页、以及外层「接口不可用才启用」的财报逐股兜底，不是这条规则的对象。传输层和共享限流器不因这条规则改行为。
 - 吸收位置：`TushareProviderRouter.request`；`backend/tests/test_data_source_trace.py`。
 - 相关：L-200（退役源不要留在链首空耗）、数据网关 `fetch_first` 的空结果语义。
+
+## L-264 42901 不等于当日额度耗尽：带 invalid token 语义时是凭据失效被上游封禁，按额度耗尽处理会把凭据问题显示成额度用完
+
+- 状态：encoded
+- 适用：`tushare_transport._business_failure` 的 `QUOTA_EXHAUSTED` 判定；新增 Tushare 兼容上游、调整额度相关分类时。
+- 证据：2026-12-12 实测，quantdata 的 token 失效后先回 `2002 invalid token`，随后回 `42901: invalid token attempts temporarily blocked`（上游对失效 token 的临时封禁答复）。当时的判定只要文本里出现 `42901` 就归为当日额度耗尽，于是每周六的能力探测那几十次请求全部被打上「今日额度耗尽」标记，该源整天的真实流量被 `quota_skip` 跳过，告警面板把「凭据失效」显示成「额度用完」。同一天还发现探测脚本绕过 `data_source_config` 的 `enabled` 覆盖去探测已停用的源，`enabled=0` 的 quantdata 每次都打 37 次请求。
+- 永久规则：判定当日额度耗尽要看原文语义。消息带 `daily limit`（或同时出现「每日/今日/当日」与「上限/限额/额度/次数」）才算；`42901` 且消息含 `invalid token` / `token invalid` / `token not found` / `unauthorized` 时一律不算，它属于凭据问题，按普通失败处理并让告警如实显示凭据失效。裸 `42901` 无消息时按额度耗尽处理。探测类脚本遍历上游时必须先过 `data_source_config` 的 `enabled`，显式点名才探测停用的源。
+- 吸收位置：`backend/app/services/tushare_transport.py` 的 `_is_daily_limit_text` 与 `_is_quota_exhausted_code`；`backend/scripts/probe_datasource_capabilities.py` 的 `probe()`；`backend/tests/test_quota_exhausted_skip.py`。
+- 相关：L-263（同为 Tushare 路由语义的判定）、L-200（退役源不要留在链首空耗）。
+
+## L-265 每条告警都要有解除方：只有 emit 没有 resolve 的告警会一直挂到 TTL 过期，把巡检的 stale_active 项长期染黄
+
+- 状态：encoded
+- 适用：`app/core/alerts` 的任何 `emit_alert` 新增点；审计长期未解除的告警时。
+- 证据：2026-12-12 体检，`datasource_all_failed|rt_k`（12-07 09:31 起）与 `datasource_all_failed|stk_mins`（12-07 22:14 起）没有任何解除方；`data_health|self_heal_unrepaired` 在 12-11 20:43 报「stock_quotes 缺 2026-12-11」，22:47 复扫已归零，告警仍挂着。三条告警连续 5 天把数据质量巡检的 `alerts:stale_active` 与 `alerts:datasource_all_failed` 两项染黄。
+- 永久规则：新增告警时同时写解除条件，并在告警语义成立的那一刻解除。「某个接口当前全部上游都拿不到数据」在任一上游重新取到数据时解除；「自愈后仍有缺口」在复扫归零时解除。解除失败只记日志，不影响主流程。
+- 吸收位置：`backend/app/services/tushare_transport.py` 的 `_resolve_all_providers_failed`（由 `TushareProviderRouter.request` 成功路径调用）；`backend/app/services/startup_self_heal.py` 的 `_resolve_unrepaired_alert`（由 `run_self_heal` 在 `remaining_gaps` 为空时调用）；`backend/tests/test_tushare_dual_sources.py`、`backend/tests/test_startup_self_heal.py`。
+- 相关：数据质量巡检 `alerts:stale_active` 项的判定。
+
+## L-266 上游未全量发布的覆盖不足记 pending_upstream，不计失败；周六 cron 的任务按自身日历取日期时豁免休市闸门
+
+- 状态：encoded
+- 适用：调度任务的辅助数据补数状态归类；新增按固定星期触发、又按自身日历取日期的任务时。
+- 证据：2026-12-11 两融明细：teajoin 与东财都只发沪市 2020 行，深交所原始报表当日 0 行（12-09 与 12-10 各 2118 行）。补缺流程正确地留待补清单并重试，但调度把 `coverage_insufficient` 归成失败，整条 `postclose_late_data_repair` 连续记 `partial_failed` 并挂 `task_status` 告警，掩盖了「其它数据集都正常」。同一天发现 `midterm_basic_snapshot_weekly` 的 cron 是 `0 10 * * sat`，周六恒为非交易日，任务被休市闸门跳过，自注册以来从未执行，`basic_2026.parquet` 停在 2026-11-27。
+- 永久规则：辅助数据补数里，错误码全是 `coverage_insufficient` 且该数据集自带待补清单、该日最近一次补缺记录为 `incomplete`（问遍启用源与备份源仍只拿到一部分）时，状态记 `pending_upstream`，摘要里单列「上游未发全、待补不计失败」，不计失败。取数报错、写入失败、备份源报错仍记失败。按固定星期触发的任务，如果它自己按日历决定取哪些日期（如周末交易日），任务类型要进休市闸门豁免名单，否则永远不会执行。
+- 吸收位置：`backend/app/services/scheduler_pure.py` 的 `_batch_sync_item_status` 与 `_sync_step_summary`、`SCHEDULE_GATE_EXEMPT_TASK_TYPES`；`backend/app/services/margin_detail_fill.py` 的 `upstream_pending`；`backend/app/services/scheduler_service.py` 的 `_aux_upstream_pending`；`backend/tests/test_scheduler_known_aux_gaps.py`、`backend/tests/test_margin_detail_fill.py`、`backend/tests/test_sync_step_summary_honest.py`、`backend/tests/test_schedule_gate.py`。
+- 相关：L-249（中线每日上限截断）、`margin_detail_fill` 的待补清单机制。
