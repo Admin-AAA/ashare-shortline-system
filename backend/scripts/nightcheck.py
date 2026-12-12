@@ -150,13 +150,18 @@ if "--snapshot" in sys.argv:
         print("已写入快照:", json.dumps(row, ensure_ascii=False))
 
 if "--log" in sys.argv:
-    line = (f"- {dt.datetime.now().strftime('%Y-%m-%d %H:%M')} | 每日盘后核对（scripts/nightcheck.py）："
-            f"数据日 {cutoff}；短线 {len(short_active)} 条全有 run、共 {short_picks} 张"
-            f"（缺 run：{'、'.join(short_missing) or '无'}）；"
-            f"中线 {len(mid_active)} 条全有状态记录、{mid_with_picks} 条出票共 {mid_picks} 张、"
-            f"闸门 ma60_below_1={gate['value']} open={gate['open']}；"
-            f"L-253(e) 近 6 个月（{r6_start} 起）命中：{'；'.join(hits) or '无'}；"
-            f"中线 {gm.summary_text(g)}；短线 {gm.short_summary_text(sg)}。")
-    with STATE_MD.open("a") as fh:
-        fh.write(line + "\n")
-    print("已写入日志行:", line)
+    # 同一个数据日只留一行：补触发、手动重跑都会再进这个分支。
+    existing_log = STATE_MD.read_text().splitlines() if STATE_MD.exists() else []
+    if any(f"数据日 {cutoff}；" in x and x.startswith("- ") for x in existing_log):
+        print(f"数据日 {cutoff} 的日志行已存在，跳过")
+    else:
+        line = (f"- {dt.datetime.now().strftime('%Y-%m-%d %H:%M')} | 每日盘后核对（scripts/nightcheck.py）："
+                f"数据日 {cutoff}；短线 {len(short_active)} 条全有 run、共 {short_picks} 张"
+                f"（缺 run：{'、'.join(short_missing) or '无'}）；"
+                f"中线 {len(mid_active)} 条全有状态记录、{mid_with_picks} 条出票共 {mid_picks} 张、"
+                f"闸门 ma60_below_1={gate['value']} open={gate['open']}；"
+                f"L-253(e) 近 6 个月（{r6_start} 起）命中：{'；'.join(hits) or '无'}；"
+                f"中线 {gm.summary_text(g)}；短线 {gm.short_summary_text(sg)}。")
+        with STATE_MD.open("a") as fh:
+            fh.write(line + "\n")
+        print("已写入日志行:", line)
