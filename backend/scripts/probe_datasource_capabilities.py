@@ -91,6 +91,15 @@ def probe(apis: list[str], providers_filter: set[str] | None) -> dict:
 
     router, _ = _build_provider_router()
     providers = [p for p in router._providers.values() if not providers_filter or p.name in providers_filter]
+    # 数据源管理里停用的源不探测（2026-12-12 实测）：quantdata 在 data_source_config 里 enabled=0，
+    # 运行时路由会跳过它，但本脚本直接遍历 router._providers 调 p.request，绕过了 _is_enabled，
+    # 于是每周六仍打 37 次。失效 token 被上游临时封禁时回 42901，还会把该源记成「今日额度耗尽」，
+    # 把「凭据失效」显示成「额度用完」。--providers 显式点名时照常探测（操作者明确要看它）。
+    if not providers_filter:
+        skipped = sorted(p.name for p in providers if not router._is_enabled(p.name))
+        if skipped:
+            providers = [p for p in providers if router._is_enabled(p.name)]
+            print(f"跳过已停用的上游（data_source_config enabled=0）：{','.join(skipped)}", flush=True)
     ltd = _last_trade_date(router)
     rows = []
     for api in apis:
