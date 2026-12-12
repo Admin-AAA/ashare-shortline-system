@@ -139,10 +139,16 @@ def test_fault_injection_repaired_gap_is_clean(state_file, monkeypatch):
     monkeypatch.setattr(sh, "scan_gaps", lambda db, days: scans.pop(0))
     monkeypatch.setattr("app.core.alerts.emit_alert",
                         lambda *a, **k: pytest.fail("缺口已修复，不应告警"))
+    resolved: list[tuple] = []
+    monkeypatch.setattr("app.core.alerts.resolve_alert",
+                        lambda *a, **k: resolved.append(a) or True)
     out = sh.run_self_heal(object(), now=datetime(2026, 11, 14, 18, 45))
     assert calls == ["a", "b", "c"]
     assert out["status"] == "completed" and out["remaining_gaps"] == {}
     assert out["gaps"] == {"2026-11-13": ["index_daily"]}
+    # 上一轮留下的未修复告警必须在本轮复扫归零时解除
+    assert resolved and resolved[0][0] == "data_health" and resolved[0][1] == "self_heal_unrepaired"
+    assert out["unrepaired_resolved"] is True
 
 
 def test_fault_injection_unrepaired_gap_alerts_without_faking_snapshot(state_file, monkeypatch):

@@ -676,6 +676,23 @@ def _emit_unrepaired_alert(remaining: dict[str, list[str]], run_at: str) -> dict
     return info
 
 
+def _resolve_unrepaired_alert(run_at: str) -> bool:
+    """复扫归零时解除上一轮留下的 self_heal_unrepaired 告警。
+
+    2026-12-12 体检：12-11 20:43 那一轮报「stock_quotes 缺 2026-12-11」，22:47 复扫已归零，
+    但告警没有解除方，挂着 first_seen=12-07 22:14 的记录一直到 TTL 才消失，期间
+    data_quality 的 alerts:stale_active 持续多扣一个黄项。
+    """
+    try:
+        from app.core.alerts import resolve_alert
+
+        return resolve_alert("data_health", "self_heal_unrepaired",
+                             f"开机自愈 {run_at} 复扫已无缺口（上一轮告警解除）")
+    except Exception:  # noqa: BLE001 - 解除失败不影响自愈本身
+        logger.debug("self_heal: 解除未修复缺口告警失败", exc_info=True)
+        return False
+
+
 def run_self_heal(
     db: Session,
     *,
@@ -740,6 +757,8 @@ def run_self_heal(
     result["status"] = "completed" if not result["remaining_gaps"] else "partial"
     if result["remaining_gaps"]:
         result["unrepaired"] = _emit_unrepaired_alert(result["remaining_gaps"], result["run_at"])
+    else:
+        result["unrepaired_resolved"] = _resolve_unrepaired_alert(result["run_at"])
     # 数据补齐后再触发一次漏出票补跑：此前 21:00 / 08:30 的补跑可能被健康闸门拦下，
     # 而闸门恢复（正是本轮自愈做的事）之后没有任何环节会重试，漏票就一直挂到下一交易日。
     result["output_repick"] = _try_repick_missed_output(db, days, now, result["remaining_gaps"])

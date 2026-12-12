@@ -1344,6 +1344,22 @@ def _alert_all_providers_failed(api_name: str, failures: Sequence[Any]) -> None:
     emit_alert("datasource_all_failed", api_name, f"Tushare 全部上游失败 api={api_name} [{detail}]")
 
 
+def _resolve_all_providers_failed(api_name: str, provider: str | None) -> None:
+    """某个接口重新拿到数据：立即解除它的「全部上游失败」告警。
+
+    2026-12-12 体检：rt_k（12-07 09:31 起）与 stk_mins（12-07 22:14 起）两条告警没有任何解除方，
+    上游恢复后仍挂满 24 小时 TTL，连续 5 天把 data_quality 的 alerts:stale_active 与
+    alerts:datasource_all_failed 两项染黄。告警语义是「这个接口当前全部上游都拿不到数据」，
+    所以成功一次即解除；之后再失败会由 emit_alert 重新登记。
+    """
+    from app.core.alerts import active_alert_records, resolve_alert
+
+    if not any(str(rec.get("key")) == api_name for rec in active_alert_records("datasource_all_failed")):
+        return
+    resolve_alert("datasource_all_failed", api_name,
+                  f"{api_name} 已由 {provider or '上游'} 取到数据，全部上游失败解除")
+
+
 # ── 单次返回行数上限 → 自动翻页（2026-11-05）──
 # 实测 teajoin fina_indicator_vip(period=20260630) 恰好返回 10000 行（5258 只股票），offset=10000 再给 1694 行：
 # 上游单次上限 10000、超出静默截断。此前所有「按报告期/按日期全市场」调用都没翻页，财报类中线策略漏票。
@@ -1760,6 +1776,7 @@ class TushareProviderRouter:
                         provider.name,
                     )
                 self._persist_trace(api_name, params, attempts, selected_provider, final_outcome)
+                _resolve_all_providers_failed(api_name, selected_provider)
                 return envelope
             except ProviderFailure as failure:
                 duration_ms = int((time.perf_counter() - started) * 1000)

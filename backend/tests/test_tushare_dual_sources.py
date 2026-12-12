@@ -477,3 +477,23 @@ def test_realtime_api_failure_outside_session_does_not_alert(monkeypatch):
     monkeypatch.setattr(tt, "_in_realtime_window", lambda: False)
     tt._alert_all_providers_failed("daily", [{"provider": "teajoin", "category": "network"}])
     assert alerts[-1][1] == "daily"
+
+
+def test_all_providers_failed_alert_resolves_on_next_success(monkeypatch):
+    """接口重新拿到数据就解除「全部上游失败」告警，不等 24h TTL。
+
+    2026-12-12 体检：rt_k（12-07 起）与 stk_mins（12-07 起）两条告警没有解除方，
+    上游恢复后仍连续 5 天把 alerts:stale_active 与 alerts:datasource_all_failed 染黄。
+    """
+    import app.core.alerts as core_alerts
+    import app.services.tushare_transport as tt
+
+    core_alerts.reset_alerts()
+    tt._alert_all_providers_failed("stk_mins", [{"provider": "promax", "category": "circuit_open"}])
+    assert [r["key"] for r in core_alerts.active_alert_records("datasource_all_failed")] == ["stk_mins"]
+
+    tt._resolve_all_providers_failed("stk_mins", "baostock")
+    assert core_alerts.active_alert_records("datasource_all_failed") == []
+    # 本来就没有活跃告警时安静返回，不刷日志
+    tt._resolve_all_providers_failed("rt_k", "promax")
+    core_alerts.reset_alerts()
