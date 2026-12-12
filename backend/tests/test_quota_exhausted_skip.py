@@ -48,6 +48,50 @@ def test_daily_limit_text_detection():
     assert tt._is_daily_limit_text("今日调用次数已达上限")
     assert not tt._is_daily_limit_text("今日数据尚未更新")
     assert not tt._is_daily_limit_text("抱歉，您每分钟最多访问该接口的频次为 500 次")
+    # 2026-12-12 实测 quantdata：token 失效被上游临时封禁时回 42901 + "invalid token attempts
+    # temporarily blocked"。文本里没有日额度语义，不能判成日额度耗尽。
+    assert not tt._is_daily_limit_text("42901: invalid token attempts temporarily blocked")
+
+
+def test_quota_exhausted_code_requires_daily_semantics():
+    assert tt._is_quota_exhausted_code("42901", "token daily limit exceeded") is True
+    assert tt._is_quota_exhausted_code("42901", "invalid token attempts temporarily blocked") is False
+    assert tt._is_quota_exhausted_code("42901", "") is True
+    assert tt._is_quota_exhausted_code("2002", "invalid token") is False
+
+
+def test_blocked_invalid_token_is_not_daily_quota(quota_env, monkeypatch):
+    """失效 token 被上游临时封禁（42901 invalid token …）不能打上「今日额度耗尽」标记。
+
+    2026-12-12 实测：能力探测连打 7 次后，quantdata 被记成当日耗尽（7/920），当天真实流量
+    全部 quota_skip，数据健康把「凭据失效」报成红项「额度已耗尽」。
+    """
+    from app.core.config import get_settings
+
+    monkeypatch.setenv("ASHARE_TUSHARE_PROMAX_RTK_RESERVED", "false")
+    monkeypatch.setenv("ASHARE_TUSHARE_PROMAX_RESEARCH_ENABLED", "true")
+    get_settings.cache_clear()
+    qd = _provider("quantdata")
+    pm = _provider("promax", AuthMode.API_KEY_HEADER, HttpMethod.GET)
+    calls = {"quantdata": 0, "promax": 0}
+
+    def qd_post(url, *, json, timeout):
+        calls["quantdata"] += 1
+        return _Resp({"code": 42901, "msg": "invalid token attempts temporarily blocked"})
+
+    def pm_get(url, *, params, timeout):
+        calls["promax"] += 1
+        return _Resp({"code": 0, "data": {"fields": ["ts_code"], "items": [["000001.SZ"]]}})
+
+    monkeypatch.setattr(qd._session, "post", qd_post)
+    monkeypatch.setattr(pm._session, "get", pm_get)
+    router = TushareProviderRouter([qd, pm], api_routes={"repurchase": ("quantdata", "promax")})
+
+    for _ in range(3):
+        assert router.request("repurchase", params={"start_date": "20261016"})["code"] == 0
+    assert calls == {"quantdata": 3, "promax": 3}
+    assert provider_quota.usage("quantdata")[1] is False
+    assert tt.provider_exhausted_today("quantdata") is False
 
 
 def test_quota_exhausted_skips_provider_rest_of_day(quota_env, monkeypatch):

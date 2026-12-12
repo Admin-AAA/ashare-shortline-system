@@ -131,13 +131,35 @@ def _extract_upstream_detail(response: Any) -> str | None:
 
 
 def _is_daily_limit_text(text: str) -> bool:
-    """42901（Tushare 协议：token 当日配额耗尽），或同时出现「当日/每日」与「上限/限额/次数」字样。"""
+    """42901（Tushare 协议：token 当日配额耗尽），或同时出现「当日/每日」与「上限/限额/次数」字样。
+
+    2026-12-12 实测：quantdata 在 token 已失效后先回 2002 invalid token，随后回
+    ``42901: invalid token attempts temporarily blocked``（上游对失效 token 的封禁答复）。
+    消息里没有「daily / 每日 / 当日」字样，文本判定不能把它认成日额度耗尽；
+    只有消息本身带日额度语义（token daily limit exceeded / 今日调用次数已达上限）才算。
+    """
     text = (text or "").lower()
-    if "42901" in text or "daily limit" in text:
+    if "daily limit" in text:
         return True
     daily = any(t in text for t in ("daily", "每日", "今日", "每天", "当日"))
     limit = any(t in text for t in ("limit", "上限", "限额", "额度", "次数"))
     return daily and limit
+
+
+def _is_quota_exhausted_code(code: str, raw_message: str) -> bool:
+    """42901 是否真的表示当日配额耗尽。
+
+    2026-12-12 实测：quantdata 的 42901 有两种原文——``token daily limit exceeded``（真日额度耗尽）
+    与 ``invalid token attempts temporarily blocked``（失效 token 被上游临时封禁）。后者与日额度
+    无关：把 7 次请求的探测打上「今日额度耗尽」标记，会让整天的真实流量全部 quota_skip，
+    把「凭据失效」显示成「额度用完」。
+    """
+    if code != "42901":
+        return False
+    text = (raw_message or "").lower()
+    if "daily limit" in text:
+        return True
+    return not any(t in text for t in ("invalid token", "token invalid", "token not found", "unauthorized"))
 
 
 def _is_daily_limit(failure: "ProviderFailure") -> bool:
@@ -1237,7 +1259,7 @@ class TushareHttpProvider:
                 fallback_allowed=True,
                 upstream_detail=upstream_detail,
             )
-        if _is_daily_limit_text(f"{code} {raw_message}"):
+        if _is_daily_limit_text(f"{code} {raw_message}") or _is_quota_exhausted_code(code, raw_message):
             return ProviderFailure(
                 provider=self.name,
                 api_name=api_name,
