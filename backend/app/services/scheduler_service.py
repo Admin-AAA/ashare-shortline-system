@@ -91,6 +91,7 @@ from app.services.scheduler_pure import (  # noqa: F401,E402  re-export (split)
     TASK_TYPE_OUTCOME_LABEL,
     TASK_TYPE_STRATEGY_EXPOSURE_RUN,
     _AUXILIARY_TRADE_DATE_BATCH_DATASETS,
+    _AUX_FILL_PENDING_DATASETS,
     _KNOWN_AUX_SOURCE_GAPS,
     _NO_RUNNABLE_SKILL_MSG,
     _RECOVERABLE_POSTCLOSE_AUX_TABLES,
@@ -1818,6 +1819,20 @@ def _aux_snapshot_fallback_covered(db, dataset_key: str, errors, trade_date: str
     return int(count or 0) >= entry.minimum_record_count
 
 
+def _aux_upstream_pending(dataset_key: str, trade_date: str) -> bool:
+    """该数据集当日是否处于「上游未发全、已排队等下一周期补」的状态。
+
+    只有自带待补清单的数据集才问（见 _AUX_FILL_PENDING_DATASETS）。margin_detail_fill 的
+    upstream_pending 要求日期在清单里且最近一次补缺记录是 incomplete（问遍启用的源仍不全）。
+    2026-12-11 实测：teajoin 与东财都只发沪市 2020 行，深交所原始报表 0 行，属于上游 T+1 未发全。
+    """
+    if dataset_key not in _AUX_FILL_PENDING_DATASETS:
+        return False
+    from app.services.margin_detail_fill import upstream_pending
+
+    return upstream_pending(trade_date)
+
+
 def _run_auxiliary_remediation(payload: dict) -> dict:
     from app.services.data_gap_remediation_service import (
         AUXILIARY_REMEDIATION_TABLES,
@@ -1863,6 +1878,7 @@ def _run_auxiliary_remediation(payload: dict) -> dict:
                     item.dataset_key,
                     item.errors,
                     fallback_covered=_aux_snapshot_fallback_covered(db, item.dataset_key, item.errors, trade_date),
+                    upstream_pending=_aux_upstream_pending(item.dataset_key, trade_date),
                 ),
                 "count": item.coverage.record_count,
                 "errors": [error.code.value for error in item.errors],
@@ -1882,6 +1898,11 @@ def _run_auxiliary_remediation(payload: dict) -> dict:
             result["degraded_datasets"] = degraded
             logger.warning("[WARN:AUX_DEGRADED] 快照指针缺失但 MySQL 兜底行数达标（不计失败）：%s",
                            ", ".join(degraded))
+        pending = sorted(k for k, v in result["batch_sync"].items() if v["status"] == "pending_upstream")
+        if pending:
+            result["pending_upstream_datasets"] = pending
+            logger.warning("[WARN:AUX_PENDING_UPSTREAM] 上游当日未发全、已在待补清单等下一周期重试（不计失败）：%s",
+                           ", ".join(pending))
         # S4 application boundary 明确把事务所有权交给调用方；调度入口必须提交，
         # 否则 Session close 会把已经拉取和 upsert 的批量数据全部回滚。
         db.commit()
@@ -1973,6 +1994,7 @@ def _retry_rate_limited_aux_datasets(db, auxiliary, result: dict, trade_date: st
                 item.errors,
                 fallback_covered=_aux_snapshot_fallback_covered(
                     db, item.dataset_key, item.errors, trade_date),
+                upstream_pending=_aux_upstream_pending(item.dataset_key, trade_date),
             ),
             "count": item.coverage.record_count,
             "errors": [e.code.value for e in item.errors],

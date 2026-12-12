@@ -445,6 +445,12 @@ def _skip_slow_known_gaps(datasets: tuple[str, ...], trade_date: str) -> tuple[t
 
 
 _SNAPSHOT_FALLBACK_CODES = frozenset({"snapshot_publish_blocked", "snapshot_pointer_missing"})
+# 「上游当日尚未全量发布」的覆盖不足：系统已问遍启用的源、仍只拿到一部分，
+# 且该日已在待补清单里等下一周期重试。它不是取数/写入失败。
+_COVERAGE_PENDING_CODE = "coverage_insufficient"
+# 自带「待补清单 + 下周期重试」的数据集：覆盖不足时由 margin_detail_fill 跟进，
+# 不把整条补数流水线记成失败。判定见 margin_detail_fill.upstream_pending。
+_AUX_FILL_PENDING_DATASETS = frozenset({"margin_detail"})
 
 
 def _error_code(error) -> str:
@@ -452,13 +458,19 @@ def _error_code(error) -> str:
     return str(getattr(code, "value", code))
 
 
-def _batch_sync_item_status(dataset_key: str, errors, *, fallback_covered: bool = False) -> str:
+def _batch_sync_item_status(dataset_key: str, errors, *, fallback_covered: bool = False,
+                            upstream_pending: bool = False) -> str:
     if not errors:
         return "success"
     # 事件快照指针缺失（主源熔断）但 MySQL 主表当日行数已达下限：兜底数据可用，
     # 记 degraded 而不是 failed，避免每晚把整条补数流水线标成 partial_failed。
     if fallback_covered and all(_error_code(error) in _SNAPSHOT_FALLBACK_CODES for error in errors):
         return "degraded"
+    # 覆盖不足 + 该日已在待补清单且最近一次补缺是「问遍启用源仍不全」（2026-12-11 两融：
+    # teajoin 与东财都只发沪市 2020 行、深交所原始报表 0 行）：记 pending_upstream，
+    # 整条流水线不再因此变 partial_failed；db:margin_detail 红项照常如实计红。
+    if upstream_pending and all(_error_code(error) == _COVERAGE_PENDING_CODE for error in errors):
+        return "pending_upstream"
     return "known_gap" if dataset_key in _KNOWN_AUX_SOURCE_GAPS else "failed"
 
 
@@ -520,10 +532,12 @@ def _sync_step_summary(label: str, result: dict) -> str:
     if skipped:
         parts.append(f"跳过 {skipped}")
     # batch_sync 数据集级失败（如 margin_detail fetch_failed）不进 action_summary；之前状态
-    # partial_failed 而摘要写"失败 0"。这里把失败/已知缺口数据集如实列出（known_gap 不计失败）。
+    # partial_failed 而摘要写"失败 0"。这里把失败/已知缺口/待上游补发数据集如实列出
+    # （known_gap 与 pending_upstream 不计失败）。
     batch = result.get("batch_sync") if isinstance(result.get("batch_sync"), dict) else {}
     failed_sets = sorted(k for k, v in batch.items() if isinstance(v, dict) and v.get("status") == "failed")
     known_sets = sorted(k for k, v in batch.items() if isinstance(v, dict) and v.get("status") == "known_gap")
+    pending_sets = sorted(k for k, v in batch.items() if isinstance(v, dict) and v.get("status") == "pending_upstream")
     step_bad = str(result.get("status") or "") in {"partial_failed", "failed"} and not (failed or failed_sets)
     parts.append(f"失败 {failed + len(failed_sets) + (1 if step_bad else 0)}")
     text = " / ".join(parts)
@@ -533,6 +547,8 @@ def _sync_step_summary(label: str, result: dict) -> str:
         text += f"（失败数据集: {','.join(failed_sets)}）"
     if known_sets:
         text += f"（已知缺口不计失败: {','.join(known_sets)}）"
+    if pending_sets:
+        text += f"（上游未发全、待补不计失败: {','.join(pending_sets)}）"
     return text
 
 

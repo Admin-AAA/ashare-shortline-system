@@ -216,6 +216,45 @@ def test_fetch_error_marks_pending_and_never_raises(db):
     assert mf.load_pending() == ["2026-10-16"]
 
 
+# ── 上游未发全（pending_upstream 判定）────────────────────────────────────
+def test_upstream_pending_requires_pending_list_and_incomplete_record(db):
+    """2026-12-11 两融：teajoin 与东财都只发沪市 2020 行，深交所原始报表 0 行。
+    该日进待补清单、最近一次补缺记 incomplete → 调度把覆盖不足记 pending_upstream 而非失败。"""
+    _baseline(db)
+    _seed(db, "2026-10-16", _codes(2001))
+    assert mf.upstream_pending("2026-10-16") is False        # 不在清单里
+    r = mf.fill_margin_day(db, "2026-10-16", fetch=lambda td: [{"code": c, "trade_date": "2026-10-16"} for c in _codes(3, 0)],
+                           now=AFTER_CLOSE)
+    assert r["status"] == "incomplete"
+    assert mf.upstream_pending("2026-10-16") is True
+    assert mf.upstream_pending("20261016") is True
+    assert mf.upstream_pending("2026-10-19") is False
+
+
+def test_upstream_pending_false_after_fetch_error(db):
+    """备份源报错（error）即使在待补清单里也不算「等上游补发」，调度照常计失败。"""
+    _baseline(db)
+    _seed(db, "2026-10-16", _codes(2001))
+
+    def boom(td):
+        raise RuntimeError("circuit open")
+
+    mf.fill_margin_day(db, "2026-10-16", fetch=boom, now=AFTER_CLOSE)
+    assert mf.load_pending() == ["2026-10-16"]
+    assert mf.upstream_pending("2026-10-16") is False
+
+
+def test_upstream_pending_false_after_filled(db):
+    """补齐后日期移出清单，pending_upstream 立即为假。"""
+    _baseline(db)
+    _seed(db, "2026-10-16", _codes(2001))
+    mf.fill_margin_day(db, "2026-10-16", now=AFTER_CLOSE,
+                       fetch=lambda td: [{"code": c, "trade_date": "2026-10-16", "rzye": 2.0, "rqye": 2.0,
+                                          "rzmre": 2.0, "rzche": 2.0, "rzrqye": 2.0} for c in _codes(2450, 0)])
+    assert mf.load_pending() == []
+    assert mf.upstream_pending("2026-10-16") is False
+
+
 def test_disabled_switch(db, monkeypatch):
     monkeypatch.setenv("ASHARE_MARGIN_FILL_ENABLED", "0")
     assert mf.run_margin_detail_fill(db, "2026-10-16")["skipped"]

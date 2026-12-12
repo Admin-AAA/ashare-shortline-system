@@ -45,6 +45,21 @@ def test_known_gap_datasets_do_not_count_as_failed():
     assert s._batch_sync_item_status("news_announcement", []) == "success"
 
 
+def test_upstream_pending_coverage_is_not_a_failure():
+    """2026-12-11 两融：teajoin 与东财都只发沪市 2020 行、深交所原始报表 0 行。
+    覆盖不足 + 该日已在待补清单等下一周期重试 → pending_upstream，整条流水线不再 partial_failed。"""
+    cov = _err("coverage_insufficient")
+    assert s._batch_sync_item_status("margin_detail", [cov], upstream_pending=True) == "pending_upstream"
+    # 没进待补清单 / 最近一次补缺不是 incomplete：照旧计失败
+    assert s._batch_sync_item_status("margin_detail", [cov]) == "failed"
+    # 取数/写入失败即使在待补清单里也计失败
+    assert s._batch_sync_item_status("margin_detail", [_err("fetch_failed")], upstream_pending=True) == "failed"
+    assert s._batch_sync_item_status("margin_detail", [cov, _err("persist_failed")], upstream_pending=True) == "failed"
+    # 只有自带待补清单的数据集走这个口径
+    assert s._AUX_FILL_PENDING_DATASETS == frozenset({"margin_detail"})
+    assert s._aux_upstream_pending("holder_trade", "2026-12-11") is False
+
+
 def test_holder_trade_no_longer_skipped_on_non_monday():
     ds = ("capital_flow", "holder_trade")
     assert s._skip_slow_known_gaps(ds, "2026-10-15") == (ds, [])

@@ -310,6 +310,30 @@ def _last_rows_after(trade_date: str) -> int:
     return 0
 
 
+def upstream_pending(trade_date: str) -> bool:
+    """该日的覆盖不足是否属于「上游尚未全量发布、已排队等下一周期重试」。
+
+    两个条件同时成立才算：日期在待补清单里，且最近一次补缺记录是 ``incomplete``
+    （问遍启用的源与东财链尾仍只拿到一部分）。取数失败、写入失败、备份源报错
+    都不是这个状态 —— 它们记 ``error``，照常计失败。
+    """
+    iso_day = _iso(trade_date)
+    if iso_day not in set(load_pending()):
+        return False
+    try:
+        lines = (runtime_dir() / "margin_fill_provenance.jsonl").read_text(encoding="utf-8").splitlines()[-300:]
+    except OSError:
+        return False
+    for line in reversed(lines):
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if _iso(rec.get("trade_date") or "") == iso_day:
+            return str(rec.get("status") or "") == "incomplete"
+    return False
+
+
 def _upstream_recovered(trade_date: str, rows_after: int) -> bool:
     """退避期间轻量探测数据中心链：任一启用源给出比上次更多的行 = 上游开始补发。
 
