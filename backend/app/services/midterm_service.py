@@ -4689,6 +4689,25 @@ def _read_pick_file(f: Path) -> tuple[str, int]:
     return raw, n
 
 
+def _batch_rollup(picks: list[dict[str, Any]]) -> dict[str, Any]:
+    """批次汇总：平均收益、批内最高浮盈 / 最高浮亏、批次状态。_load_batch 与盘中覆盖共用这一份口径。
+
+    avg_ret 平均已平仓与持有中的 ret（与逐笔列表同口径）。max_return / min_return 取批内逐笔路径极值的
+    最大值 / 最小值，同样只统计已平仓与持有中的笔；待买入、开盘涨停取消没有路径极值，不参与。
+    """
+    entered = [p for p in picks if p.get("status") in ("closed", "holding")]
+    rets = [p["ret"] for p in entered if p.get("ret") is not None]
+    highs = [p["max_return"] for p in entered if p.get("max_return") is not None]
+    lows = [p["min_return"] for p in entered if p.get("min_return") is not None]
+    return {
+        "avg_ret": round(sum(rets) / len(rets), 2) if rets else None,
+        "max_return": max(highs) if highs else None,
+        "min_return": min(lows) if lows else None,
+        "status": ("closed" if all(p.get("status") in ("closed", "skipped") for p in picks)
+                   else "pending" if all(p.get("status") == "pending" for p in picks) else "holding"),
+    }
+
+
 def _load_batch(db, f: Path, _prefetched: bool = False) -> dict[str, Any]:
     if not _prefetched:
         return _load_batches(db, [f])[0]
@@ -4697,13 +4716,10 @@ def _load_batch(db, f: Path, _prefetched: bool = False) -> dict[str, Any]:
     for i, p in enumerate(data["picks"], 1):
         p.update(_realize(db, p["code"], data["signal_date"], _hold(sid)))
         annotate_pick(sid, p, i)
-    closed = [p["ret"] for p in data["picks"] if p.get("status") in ("closed", "holding")]
     data["strategy_name"] = _strategy_meta(sid).get("name") or "已下线策略"
     data["horizon"] = _horizon_of(sid)
     data["hold_days"] = _hold(sid)
-    data["avg_ret"] = round(sum(closed) / len(closed), 2) if closed else None
-    data["status"] = ("closed" if all(p.get("status") in ("closed", "skipped") for p in data["picks"])
-                      else "pending" if all(p.get("status") == "pending" for p in data["picks"]) else "holding")
+    data.update(_batch_rollup(data["picks"]))
     return data
 
 
@@ -4753,11 +4769,7 @@ def _intraday_quotes(codes: list[str]) -> dict[str, dict[str, Any]]:
 
 def _refresh_batch_rollup(doc: dict[str, Any]) -> None:
     """picks 状态被改动后重算批次汇总（与 _load_batch 里的口径一致）。"""
-    picks = doc.get("picks") or []
-    rets = [p["ret"] for p in picks if p.get("status") in ("closed", "holding") and p.get("ret") is not None]
-    doc["avg_ret"] = round(sum(rets) / len(rets), 2) if rets else None
-    doc["status"] = ("closed" if all(p.get("status") in ("closed", "skipped") for p in picks)
-                     else "pending" if all(p.get("status") == "pending" for p in picks) else "holding")
+    doc.update(_batch_rollup(doc.get("picks") or []))
 
 
 def _intraday_overlay(db, docs: list[dict[str, Any]], now: _dt.datetime | None = None) -> None:

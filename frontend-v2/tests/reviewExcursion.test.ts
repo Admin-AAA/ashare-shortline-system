@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { formatExcursionPct, reviewExcursion, reviewPathStatus } from "../src/utils/reviewExcursion.ts";
+import { batchExcursion, formatExcursionPct, reviewExcursion, reviewPathStatus } from "../src/utils/reviewExcursion.ts";
 
 test("已卖出展示后端给出的最高浮盈和最高浮亏", () => {
   assert.equal(reviewPathStatus({ entryTriggered: true, outcomeLabel: "success", exitDate: "2026-11-20" }), "closed");
@@ -35,4 +35,24 @@ test("缺最高价或最低价时该侧留空，不用另一侧或 0 填上", ()
   assert.deepEqual(reviewExcursion("holding", undefined, undefined), { favorable: null, adverse: null });
   assert.deepEqual(reviewExcursion("closed", Number.NaN, 0), { favorable: null, adverse: 0 });
   assert.equal(formatExcursionPct(0), "0.00%");
+});
+
+test("批次级极值取批内逐笔的最大浮盈与最小浮亏", () => {
+  const rows = [
+    reviewExcursion("closed", 8.2, -5.1),
+    reviewExcursion("holding", 3.25, -1.5),
+    reviewExcursion("closed", 12.5, -9.4),
+  ];
+  assert.deepEqual(batchExcursion(rows), { favorable: 12.5, adverse: -9.4 });
+});
+
+test("批次级极值跳过没有数的笔，两侧各自判定", () => {
+  const rows = [
+    reviewExcursion("none", 99, -99),
+    reviewExcursion("closed", null, -4.2),
+    reviewExcursion("holding", 6.0, null),
+  ];
+  assert.deepEqual(batchExcursion(rows), { favorable: 6.0, adverse: -4.2 });
+  assert.deepEqual(batchExcursion([reviewExcursion("none", 12.5, -8)]), { favorable: null, adverse: null });
+  assert.deepEqual(batchExcursion([]), { favorable: null, adverse: null });
 });

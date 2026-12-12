@@ -87,6 +87,23 @@ def test_overlay_holding_uses_quote_high_low_without_cost(monkeypatch, calendar_
     assert p["min_return"] == -1.0  # 9.9 / 10 - 1
 
 
+def test_overlay_refreshes_batch_excursions(monkeypatch, calendar_says):
+    """盘中覆盖改写逐笔极值后，批次头的最高浮盈 / 最高浮亏跟着重算。"""
+    calendar_says("2026-11-11")
+    monkeypatch.setattr(ms, "_intraday_quotes", lambda codes: {
+        "600000": {"open": 10.0, "price": 10.5, "pre_close": 9.8, "high": 10.8, "low": 9.9},
+        "600001": {"open": 20.0, "price": 19.0, "pre_close": 20.0, "high": 20.4, "low": 18.6},
+    })
+    docs = [{"signal_date": "2026-11-10", "status": "pending", "avg_ret": None,
+             "picks": [{"code": "600000", "status": "pending"}, {"code": "600001", "status": "pending"}]}]
+
+    ms._intraday_overlay(object(), docs, now=_now())
+
+    assert docs[0]["avg_ret"] == 0.0      # (5.0 + -5.0) / 2
+    assert docs[0]["max_return"] == 8.0   # 10.8 / 10 - 1 与 20.4 / 20 - 1 取大
+    assert docs[0]["min_return"] == -7.0  # 9.9 / 10 - 1 与 18.6 / 20 - 1 取小
+
+
 def test_overlay_ignores_non_entry_day(monkeypatch, calendar_says):
     """下一个交易日不是今天（比如今天不是入场日）-> 保持待买入，不发实时请求。"""
     calendar_says("2026-11-12")

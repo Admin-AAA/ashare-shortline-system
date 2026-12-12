@@ -53,6 +53,8 @@
 .hz-batch__head:hover { background: var(--surface-soft); }
 .hz-batch__name { font-weight: 600; }
 .hz-batch__ret { margin-left: auto; font-weight: 600; }
+.hz-batch__ex { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.hz-batch__ex b { font-weight: 600; color: var(--text); }
 .hz-tablewrap { overflow-x: auto; border-top: 1px solid var(--border); }
 .hz-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .hz-table th { text-align: left; color: var(--muted); font-weight: 500; font-size: 12px; padding: 8px 12px; background: var(--surface-soft); white-space: nowrap; }

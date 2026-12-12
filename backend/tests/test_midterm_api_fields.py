@@ -72,6 +72,30 @@ def test_cancel_fields():
     assert q["cancel_code"] is None and q["cancel_reason"] is None and q["ret_includes_cost"] is True
 
 
+def test_batch_rollup_excursions(tmp_path, monkeypatch):
+    """批次头展示批内最高浮盈 / 最高浮亏：已平仓与持有中的逐笔极值取最大 / 最小；待买入、开盘涨停取消不参与。"""
+    monkeypatch.setattr(ms, "OUT_DIR", tmp_path)
+    realized = {
+        "000001": {"status": "closed", "ret": 10.0, "max_return": 12.5, "min_return": -9.4},
+        "000002": {"status": "holding", "ret": 3.0, "max_return": 6.0, "min_return": -1.5},
+        "000003": {"status": "skipped", "cancel_code": "limit_up_open", "max_return": None, "min_return": None},
+        "000004": {"status": "closed", "ret": -2.0, "max_return": None, "min_return": -4.2},
+        "000005": {"status": "pending", "max_return": None, "min_return": None},
+    }
+    (tmp_path / "2026-10-16_mid-repurchase-plan-underreact.json").write_text(json.dumps(
+        {"strategy_id": "mid-repurchase-plan-underreact", "signal_date": "2026-10-16",
+         "picks": [{"code": c, "ratio": 0.01} for c in realized]}))
+    monkeypatch.setattr(ms, "_realize", lambda db, c, d, h: dict(realized[c]))
+    b = ms.list_picks_page(None, "mid-repurchase-plan-underreact", None, 1, 30)["batches"][0]
+    assert b["avg_ret"] == round((10.0 + 3.0 - 2.0) / 3, 2)
+    assert b["max_return"] == 12.5
+    assert b["min_return"] == -9.4
+    # 全是待买入：批次级极值为空，前端画「—」
+    pending = [{"code": "000009", "status": "pending"}, {"code": "000010", "status": "pending"}]
+    assert ms._batch_rollup(pending) == {"avg_ret": None, "max_return": None, "min_return": None, "status": "pending"}
+    assert ms._batch_rollup([]) == {"avg_ret": None, "max_return": None, "min_return": None, "status": "closed"}
+
+
 def test_pagination_and_horizon(tmp_path, monkeypatch):
     monkeypatch.setattr(ms, "OUT_DIR", tmp_path)
     for d in ("2026-10-12", "2026-10-13", "2026-10-14"):

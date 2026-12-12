@@ -58,3 +58,19 @@ export function formatExcursionPct(value: number | null | undefined, digits = 2)
   if (typeof value !== "number" || !Number.isFinite(value)) return null;
   return `${value > 0 ? "+" : ""}${value.toFixed(digits)}%`;
 }
+
+/** 批次级极值：批内逐笔最高浮盈取最大值，最高浮亏取最小值。
+ *
+ * 入参是 reviewExcursion 的逐笔结果，浏览器只做聚合，不重算路径价格。中长线批次由后端给出同口径的
+ * batch.max_return / min_return；短线复盘接口按 run 平铺、没有批次对象，这里按 run 聚合。
+ * 批内一笔都没有可展示的数时返回 null。 */
+export function batchExcursion(
+  rows: { favorable: number | null; adverse: number | null }[],
+): { favorable: number | null; adverse: number | null } {
+  const highs = rows.map((r) => r.favorable).filter((v): v is number => v !== null);
+  const lows = rows.map((r) => r.adverse).filter((v): v is number => v !== null);
+  return {
+    favorable: highs.length ? Math.max(...highs) : null,
+    adverse: lows.length ? Math.min(...lows) : null,
+  };
+}

@@ -8,7 +8,7 @@ import { strategyShortName } from "../ui/strategyRules";
 import { QualityChip, ShortStrip, type StrategyQuality } from "../components/StrategyQuality";
 import { EmptyState, ErrorPage, PageSkeleton } from "../components/StateViews";
 import { EquityCurve } from "../components/EquityCurve";
-import { reviewExcursion, reviewPathStatus } from "../utils/reviewExcursion";
+import { batchExcursion, reviewExcursion, reviewPathStatus } from "../utils/reviewExcursion";
 
 /** 复盘 · 按批次（默认视图）
  * 数据：GET /api/recommendations/history（含 execution_state / cancel_observation / outcome / summary.cancel_observation）。
@@ -33,6 +33,16 @@ function statusOf(it: Item): Status {
 }
 
 const pct = (v?: number | null) => (v == null ? <span className="muted">—</span> : <span className={`num ${v > 0 ? "up" : v < 0 ? "down" : ""}`}>{v > 0 ? "+" : ""}{v.toFixed(2)}%</span>);
+/** 单只股票的路径极值：只在已平仓 / 持有中展示，口径与表格里的「最高浮盈 / 最高浮亏」列相同。 */
+function excursionOf(it: Item): { favorable: number | null; adverse: number | null } {
+  const path = reviewPathStatus({
+    entryTriggered: it.outcome?.entry_triggered,
+    outcomeLabel: it.outcome?.outcome_label,
+    exitDate: it.outcome?.exit_date,
+    tradeStatus: statusOf(it).key,
+  });
+  return reviewExcursion(path, it.outcome?.max_return, it.outcome?.min_return);
+}
 function medianOf(xs: number[]): number | null {
   if (!xs.length) return null;
   const s = [...xs].sort((a, b) => a - b);
@@ -182,6 +192,7 @@ export function BatchReviewPage() {
         const replay = b.all.some((i) => i.evidence_class === "historical_reconstruction");
         const setups = new Set(b.all.map((i) => i.setup_type).filter(Boolean));
         const batchSids = b.batchSids;
+        const batchEx = batchExcursion(b.all.map(excursionOf));
         return (
           <div className="card batch" key={b.run}>
             <div className="batch__hd" onClick={() => toggle(b.run)}>
@@ -198,6 +209,8 @@ export function BatchReviewPage() {
               <span className="tag">{setups.size} 种买点</span>
               {nCancel > 0 && <span className="tag tag--gray">取消/未触发 {nCancel}</span>}
               <span style={{ marginLeft: "auto" }} className="small muted">已平仓平均</span>{pct(avg)}
+              <span className="small muted" title="批内已平仓与持有中逐笔最高浮盈里的最大值。口径与下方逐笔「最高浮盈」列相同；待买入、取消、未触发不参与。">最高浮盈</span>{pct(batchEx.favorable)}
+              <span className="small muted" title="批内已平仓与持有中逐笔最高浮亏里的最小值。口径与下方逐笔「最高浮亏」列相同。">最高浮亏</span>{pct(batchEx.adverse)}
               <span className="small muted">胜率</span><b className="num">{settled.length ? `${Math.round((wins / settled.length) * 100)}%` : "—"}</b>
             </div>
             {isOpen && (
@@ -211,13 +224,7 @@ export function BatchReviewPage() {
                     const hyp = it.cancel_observation?.horizons?.["5d"]?.net_return_pct ?? null;
                     const reasons = (it.rationale ?? "").split(/[；;]/).map((x) => x.trim()).filter(Boolean);
                     const exp = openStock === it.recommendation_id;
-                    const path = reviewPathStatus({
-                      entryTriggered: it.outcome?.entry_triggered,
-                      outcomeLabel: it.outcome?.outcome_label,
-                      exitDate: it.outcome?.exit_date,
-                      tradeStatus: s.key,
-                    });
-                    const excursion = reviewExcursion(path, it.outcome?.max_return, it.outcome?.min_return);
+                    const excursion = excursionOf(it);
                     return (
                       <Fragment key={it.recommendation_id}>
                         <tr className={gray ? "row--muted" : ""} onClick={() => setOpenStock(exp ? null : it.recommendation_id)} style={{ cursor: "pointer" }}>

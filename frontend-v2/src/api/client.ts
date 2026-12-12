@@ -277,6 +277,8 @@ export type HorizonPick = { code: string; name: string; total_mv: number; status
   /** 持有期最高浮盈 / 最高浮亏（%）。已平仓与 ret 同扣往返成本，持有中不扣；待买入、取消为 null。 */
   max_return?: number | null; min_return?: number | null };
 export type HorizonBatch = { strategy_id: string; strategy_name: string; signal_date: string; status: string; avg_ret: number | null; picks: HorizonPick[]; origin?: string | null;
+  /** 批内最高浮盈 / 最高浮亏（%）：已平仓与持有中逐笔路径极值的最大值 / 最小值，口径与逐笔列相同；待买入、取消为 null。 */
+  max_return?: number | null; min_return?: number | null;
   /** 生成时间封签（2026-10-27 起）：generated_at 晚于 entry_deadline（次日 09:25）= 开盘后补跑，不算实盘 */
   generated_at?: string | null; entry_deadline?: string | null };
 export type HorizonPicksResponse = { batches: HorizonBatch[]; total?: number; total_picks?: number; page?: number; page_size?: number; has_more?: boolean };
