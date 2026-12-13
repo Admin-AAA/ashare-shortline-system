@@ -82,8 +82,8 @@ def test_registered_with_quality_card():
 
 def test_dip_cards_registered_with_quality():
     data = json.loads(ms.METRICS_FILE.read_text())
-    # §1069 曾下线 mid-earnings-accel-dip，2026-11-27 全期复核恢复现役（L-238）
-    assert "mid-earnings-accel-dip" in ms.STRATEGIES
+    assert "mid-divplan-dip" in ms.STRATEGIES
+    assert "mid-earnings-accel-dip" in ms.RETIRED_STRATEGIES
     for sid, kind in (("mid-divplan-dip", "divplan_dip"), ("mid-earnings-accel-dip", "ea_dip")):
         meta = ms._strategy_meta(sid)
         assert meta["kind"] == kind and meta["hold_days"] == 5 and meta["max_r20"] == -0.15

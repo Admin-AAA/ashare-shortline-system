@@ -974,8 +974,6 @@ for _m in STRATEGIES.values():
 # 日推重叠来自 2026-08-14～2026-11-02 选股文件的两两 Jaccard（主人侧实盘/回放票）。
 SUE_LADDER_CHAMPIONS: tuple[str, ...] = (
     "mid-curr-sue-vol",    # 流动比率（L-235 质量轴冠军）
-    # 2026-11-28 全期复核恢复（L-240），推票覆盖去重（L-246）后仍留：
-    "mid-udp-sue-vol",     # 每股未分配利润
     "mid-ocf-sue-vol",     # 经营现金流同比
 )
 # 2026-11-28 推票覆盖去重（L-246；output/research/dedup-20261128/）：下面七条推的票 ≥95% 已被其余现役推过，
@@ -993,6 +991,12 @@ _SUE_DEDUP_REASONS: dict[str, str] = {
     "mid-trps-sue-vol": "推票覆盖去重（L-246）：全期 207 笔中 97.6% 已被现役推过（mid-sue-accel-vol 82%、mid-curr-sue-vol 58%、mid-ocf-sue-vol 49%），独有 5 笔 +18.2%，按重复退役。",
 }
 SUE_LADDER_DEMOTE_REASONS: dict[str, str] = {
+    "mid-udp-sue-vol": (
+        "2026-12-13 按 L-253(e) 暂停日频，等待复核（§1075）。截至 12-11 的半年回放，"
+        "先移出 mid-earnings-accel-dip 后独有 8 笔，分布在 5 个信号日，"
+        "每笔净收益 −15.11%，超额合计 −82.05 个百分点，按信号日聚类的 95% 区间为 [−105.54, −47.23]。"
+        "样本集中在 10 月下旬至 11 月初。"
+    ),
     "mid-qsexp-sue-vol": "与冠军 mid-sexp-sue-vol 同为销售费用率轴，日推 Jaccard≈0.91，近窗几乎同票。R12 +12.68/PF5.72/n36 仍高，单季口径阶段更稳，但同轴只留累计版。",
     "mid-fcfe-sue-vol": "股权自由现金流近亲。R12 +9.50/PF3.27/n42，但 2022-04~2023-03 段为负、回撤 −7.2，日推窗口极稀且常与现金比率/销售费用完全重合。现金流边已由 mid-ocfs-sue-vol 代表。",
     "mid-cashr-sue-vol": "现金比率与冠军 mid-curr-sue-vol 日推 Jaccard≈0.79。R12 +7.39/PF3.06/n50，2019 与 2020 段为负。流动性只留流动比率。",
@@ -1032,13 +1036,12 @@ def sue_ladder_rejected_rows() -> list[dict[str, str]]:
     """/mid 淘汰清单顶部：家族收敛说明 + 每条已退出日频的策略。"""
     champs = "、".join(SUE_LADDER_CHAMPIONS)
     rows = [{
-        "name": "SUE∩质量家族日频收敛（41→3）",
+        "name": f"SUE∩质量家族日频收敛（{len(SUE_LADDER_DEMOTED) + len(SUE_LADDER_CHAMPIONS)}→{len(SUE_LADDER_CHAMPIONS)}）",
         "reason": (
             f"日频只留 {champs}。"
             "其余同骨架策略（SUE≥2.2∩业绩加速∩放量，再叠一条财务轴）退出 21:30 盘后出票与 /mid 现役列表；"
             "定义、回测指标与历史选股保留，按策略 id 仍可查旧批次。"
-            "去留按全期（2022-04 起）独有信号扣费合计判断（L-235、L-240）：下面各条的独有票与现役冠军重叠后为 0～1 笔或合计不为正；"
-            "推的票 ≥95% 已被其余现役推过、独有部分很小的，按重复退役（L-246）。"
+            "逐条记录全期独有收益、重复覆盖和近期超额的复核结果。"
             "单条原因里的近 12 个月数字只是当初的退役记录。"
         ),
     }]
@@ -1080,7 +1083,6 @@ NON_SUE_CULL_PROTECTED: tuple[str, ...] = (
     "mid-smallcap-reversal-weekly",
     # 2026-11-27 全期复核恢复（L-238）：全期（2022-04 起）独有信号扣费净收益合计为正，去掉会少赚。
     "mid-repurchase-incentive-dip",
-    "mid-earnings-accel-dip",
     # 2026-11-28 新增（L-241）：大比例解禁落地×解禁前已跌，相对现役 29 条的独有信号全期扣费合计为正。
     "mid-unlock-dip",
     # 2026-11-29 从退出名单恢复（L-256）：加 ma60_below_1 行情闸门后全期独有超额 +446、去掉最高 3 天 +160、近 12 个月 +394。
@@ -1091,6 +1093,11 @@ NON_SUE_CULL_PROTECTED: tuple[str, ...] = (
     "mid-smallcap-dividend-weekly",
 )
 NON_SUE_NEAR_DUP_DEMOTE_REASONS: dict[str, str] = {
+    "mid-earnings-accel-dip": (
+        "2026-12-13 按 L-253(e) 暂停日频，等待复核（§1075）。截至 12-11 的半年回放，"
+        "独有 49 笔，分布在 18 个信号日，每笔净收益 −5.17%，超额合计 −280.02 个百分点，"
+        "按信号日聚类的 95% 区间为 [−559.65, −34.71]。亏损集中在 10 月。"
+    ),
     # 2026-11-28 超额门槛（L-250，output/healthcheck-20261126/m3_excess_cull.py）：现役 33 条按全期独有信号扣费超额合计迭代复核，
     # 每轮去掉最负的一条后重算其余。下面 16 条净收益多为正但超额为负，收益来自市场 beta，退出日频。
     "mid-forecast-preincrease-underreact": "全期（2022-04 起研究逐笔 + 2025-10 起生产结算）独有信号 211 笔，扣费净合计 +147.2pp、超额合计 -385.3pp（-1.83%/笔）。2026-11-28 规则改为超额为正才留（L-250），按迭代第 1 轮退出；去掉后去重总账净 -147.2pp、超额 +385.3pp。",
@@ -1149,11 +1156,11 @@ def non_sue_near_dup_rejected_rows() -> list[dict[str, str]]:
     """/mid 淘汰清单：非 SUE 近重复收敛说明 + 每条已退出日频的策略。"""
     champs = "、".join(NON_SUE_NEAR_DUP_CHAMPIONS)
     rows = [{
-        "name": "非 SUE 近重复与零 alpha 策略日频收敛（中线现役 44→17）",
+        "name": f"非 SUE 近重复与收益复核（中线现役 {sum(m['horizon'] == 'mid' for m in STRATEGIES.values())} 条）",
         "reason": (
             f"回购、预告、激励和资产负债表近重复，以及独有信号没有超额的宽池和嵌套变体，退出 21:30 盘后出票与 /mid 现役列表。各簇保留 {champs}。"
             "同一事件源只改持有期、弱反应带或放量门槛，做成参数或过滤器，不再新开 strategy_id。"
-            "定义、回测指标与历史选股保留，按策略 id 仍可查旧批次。这不是仓位管理。"
+            "按 L-253(e) 暂停的策略停止新增推荐，保留定义、回测指标和历史选股，可按策略 id 查询旧批次。"
         ),
     }]
     for sid in NON_SUE_NEAR_DUP_DEMOTED:

@@ -2714,3 +2714,11 @@ W3 45/**64.44%**/**PF2.158**/Σ+84.6/**MDD−7.16** —— 三窗仍全部达标
 - 永久规则：辅助数据补数里，错误码全是 `coverage_insufficient` 且该数据集自带待补清单、该日最近一次补缺记录为 `incomplete`（问遍启用源与备份源仍只拿到一部分）时，状态记 `pending_upstream`，摘要里单列「上游未发全、待补不计失败」，不计失败。取数报错、写入失败、备份源报错仍记失败。按固定星期触发的任务，如果它自己按日历决定取哪些日期（如周末交易日），任务类型要进休市闸门豁免名单，否则永远不会执行。
 - 吸收位置：`backend/app/services/scheduler_pure.py` 的 `_batch_sync_item_status` 与 `_sync_step_summary`、`SCHEDULE_GATE_EXEMPT_TASK_TYPES`；`backend/app/services/margin_detail_fill.py` 的 `upstream_pending`；`backend/app/services/scheduler_service.py` 的 `_aux_upstream_pending`；`backend/tests/test_scheduler_known_aux_gaps.py`、`backend/tests/test_margin_detail_fill.py`、`backend/tests/test_sync_step_summary_honest.py`、`backend/tests/test_schedule_gate.py`。
 - 相关：L-249（中线每日上限截断）、`margin_detail_fill` 的待补清单机制。
+
+## L-267 现役策略半年复核须核对批次覆盖和同日同票归属
+
+- 状态：encoded，2026-12-13 按 L-253(e) 暂停 `mid-earnings-accel-dip`、`mid-udp-sue-vol` 的日频新推荐。
+- 适用：中线策略恢复后、正式 picks 缺历史批次时的收益复核，以及同一轮多个策略触发暂停时的独有信号归属。
+- 证据：[§1075](../strategy-research.md) 与 `output/research/review-20261213/{audit,iterations,history}.json`。这两条策略在正式目录各无批次，月初滚动重放可复现其同期出手记录。先移出第一条后，第二条增加一笔独有交易，复核仍触发。
+- 永久规则：先核对同版本状态和出票覆盖，分清无信号与缺回放。用滚动重放补证时，逐策略复现存档平仓数和均值，按信号日划清回放与后续实盘边界。批量复核每次移出一条后重算同日同票归属。小样本另报信号日、亏损月份和资金约束下的结果。恢复按 L-253(b)～(d) 复核。
+- 吸收位置：`backend/app/services/midterm_service.py` 的 `SUE_LADDER_DEMOTE_REASONS` 和 `NON_SUE_NEAR_DUP_DEMOTE_REASONS`，以及 `backend/tests/test_midterm_api_fields.py` 的日频与历史查询检查。

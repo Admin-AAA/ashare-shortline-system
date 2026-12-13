@@ -150,11 +150,10 @@ def test_retired_strategies_not_live():
     assert set(ms.RETIRED_STRATEGIES) == long_retired | sue_demoted | near_dup
 
 
-def test_sue_ladder_daily_pool_is_baseline_only(tmp_path, monkeypatch):
-    """日频留三条 SUE 质量轴变体（L-235、L-240 全期复核，L-246、L-247 推票覆盖去重；基线 mid-sue-accel-vol 按重复退役）；其余 38 条不进 STRATEGIES / generate_picks / /mid 列表。历史标注仍走 RETIRED。"""
+def test_sue_daily_membership_and_archived_picks(tmp_path, monkeypatch):
     champs = set(ms.SUE_LADDER_CHAMPIONS)
     demoted = set(ms.SUE_LADDER_DEMOTED)
-    assert champs == {"mid-curr-sue-vol", "mid-udp-sue-vol", "mid-ocf-sue-vol"} and len(demoted) == 38
+    assert champs == {"mid-curr-sue-vol", "mid-ocf-sue-vol"} and len(demoted) == 39
     assert {"mid-sexp-sue-vol", "mid-ocfs-sue-vol", "mid-qn-sue-vol", "mid-sue-td-vol",
             "mid-ocsd-sue-vol", "mid-roa-sue-vol", "mid-trps-sue-vol", "mid-sue-accel-vol"} <= demoted
     assert not champs & demoted
@@ -197,11 +196,9 @@ def test_non_sue_near_dup_cull_leaves_champions(tmp_path, monkeypatch):
                   "mid-forecast-turnaround", "mid-ncs-td-vol", "mid-forecast-slight-vol", "mid-forecast-slight",
                   "mid-cas-vol", "mid-sales-exp-vol", "mid-sales-exp-drop", "mid-tad-etd-vol",
                   "mid-earnings-accel-vol", "mid-ea-td-vol"}
-    restored = {"mid-repurchase-incentive-dip", "mid-earnings-accel-dip",
+    restored = {"mid-repurchase-incentive-dip",
                 "mid-forecast-preincrease-vol", "mid-smallcap-dividend-weekly", "mid-repurchase-plan"}
-    # 2026-11-29 用户决定 mid-reduce-dip 暂停日频（L-252）：32 → 33；
-    # 同日 L-256 恢复带闸门的 mid-repurchase-plan、按 L-253(e) 暂停 mid-dividend-increase-vol：33 → 33
-    assert len(demoted) == 33 and len(champs) == 2
+    assert len(demoted) == 34 and len(champs) == 2
     assert excess_cut <= demoted and {"mid-reduce-dip", "mid-dividend-increase-vol"} <= demoted
     assert {"mid-ea-cas-vol", "mid-turn-days-vol", "mid-earnings-accel", "mid-fina-exp-drop",
             "mid-forecast-preincrease", "mid-tad-vol", "mid-etd-vol",
@@ -212,25 +209,7 @@ def test_non_sue_near_dup_cull_leaves_champions(tmp_path, monkeypatch):
     assert not demoted & set(ms.STRATEGIES)
     assert champs | protected | sue <= set(ms.STRATEGIES)
     live_mid = {sid for sid, meta in ms.STRATEGIES.items() if meta.get("horizon") == "mid"}
-    # 47→30 收敛后 +3：§997 mid-divplan-dip、§1000 mid-earnings-accel-dip（持5）、§1011 mid-sector-dip-stabilize（持5）
-    # 2026-11-26 再退役 4 个（mid-earnings-accel / mid-fina-exp-drop / mid-sector-dip-stabilize /
-    # mid-repurchase-incentive-dip，见 NON_SUE_NEAR_DUP_DEMOTE_REASONS 的新增注释），30 → 26。
-    # §1069 再退役 mid-earnings-accel-dip（生产滚动 R12 每笔 −3.28%）：30 → 29。
-    # 2026-11-26 第二批按独有信号 alpha 退役 mid-forecast-beat / mid-sales-exp-drop / mid-turn-days-vol /
-    # mid-dividend-increase-vol：29 → 25。
-    # 2026-11-27 第三批按独有信号退役 mid-ea-cas-vol / mid-forecast-preincrease-underreact-vol（L-229）：25 → 23。
-    # 2026-11-27 SUE 五条质量轴变体并入基线 mid-sue-accel-vol（L-235）：23 → 18。
-    # 2026-11-27 夜全期（2022-04 起）复核：SUE 五条与 mid-repurchase-incentive-dip / mid-earnings-accel-dip /
-    # mid-forecast-beat / mid-sales-exp-drop / mid-dividend-increase-vol / mid-forecast-preincrease-underreact-vol
-    # 的独有信号扣费合计为正，去掉会少赚，恢复（L-238）：18 → 29。
-    # 2026-11-28 更早退役的 57 条按同一口径（相对现役、0.27% 费用下仍为正）复核，再恢复 14 条（L-240）：29 → 43。
-    # 2026-11-28 新增 mid-unlock-dip（大比例解禁×解禁前已跌，L-241）：43 → 44。
-    # 2026-11-28 推票覆盖去重：推的票 ≥95% 已被其余现役推过的 9 条按重复退役（L-246）：44 → 35。
-    # 2026-11-28 第二轮：SUE 基线 mid-sue-accel-vol 与持 5 日的 mid-repurchase-underreact 按重复退役（L-247）：35 → 33。
-    # 2026-11-28 用户定「超额为正才留」：全期独有信号超额合计为负的 16 条迭代退出（L-250）：33 → 17。
-    # 2026-11-29 新增 mid-reduce-dip（L-252）后同日由用户决定暂停日频，仍是 17。
-    # 2026-11-29 L-256：恢复 mid-repurchase-plan（带行情闸门）、暂停 mid-dividend-increase-vol，仍是 17。
-    assert len(live_mid) == 17
+    assert len(live_mid) == 15
     assert restored <= live_mid
     assert live_mid & sue == sue
     overview = {s["id"] for s in ms.strategies_overview("mid", db=None)}
@@ -241,11 +220,26 @@ def test_non_sue_near_dup_cull_leaves_champions(tmp_path, monkeypatch):
     assert ms.generate_picks(None, "2026-11-03", strategy_ids=["mid-tad-vol"]) == {}
     rows = ms.non_sue_near_dup_rejected_rows()
     assert rows[0]["name"].startswith("非 SUE 近重复")
-    assert "44→17" in rows[0]["name"]
-    assert "仓位" in rows[0]["reason"]
+    assert f"中线现役 {len(live_mid)} 条" in rows[0]["name"]
     assert {r["name"] for r in rows[1:]} == {
         f"{ms.RETIRED_STRATEGIES[sid]['name']}（{sid}）" for sid in demoted
     }
+
+
+def test_half_year_review_pauses_daily_picks_but_preserves_history(tmp_path, monkeypatch):
+    monkeypatch.setattr(ms, "OUT_DIR", tmp_path)
+    paused = {
+        "mid-earnings-accel-dip": (5, ms.non_sue_near_dup_rejected_rows()),
+        "mid-udp-sue-vol": (20, ms.sue_ladder_rejected_rows()),
+    }
+    overview = {s["id"] for s in ms.strategies_overview("mid", db=None)}
+    for sid, (hold, reasons) in paused.items():
+        assert sid not in ms.STRATEGIES and sid not in overview
+        assert ms._strategy_meta(sid) == ms.RETIRED_STRATEGIES[sid]
+        assert ms._strategy_meta(sid)["hold_days"] == hold
+        assert any(f"（{sid}）" in item["name"] and "L-253(e)" in item["reason"] for item in reasons)
+        assert ms.generate_picks(None, "2026-12-14", strategy_ids=[sid], apply_daily_cap=True) == {}
+    assert not list(tmp_path.glob("*.json"))
 
 
 def test_next_batch_note(tmp_path, monkeypatch):
