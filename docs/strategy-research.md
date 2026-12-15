@@ -13587,3 +13587,12 @@ N3 回测里被≥2 个成员同时买入的 (票,入场日) 占比 7%。
 - C1 跑到 179/252 天（信号日至 2026-08-25）时，系统 swap 从 2.2GB 涨到 12GB（同期有 5 个 prefect 流程在跑），按内存规则于 21:13 手动中止。回放峰值 RSS 约 4.1GB。
 - 中间数（仅 C1 前 179 天，**不作判定**）：A 组成交 21 笔、每笔 +2.60%、胜率 71%；B 组 12 笔、每笔 +7.24%、胜率 92%；B 出票 dd60 记录缺失 0。样本很小，须等 C1–C3 全部跑完、按预注册在 R12/N3 判定。
 - 续跑：`output/research/ablation/2026-12-15-vpb-maxdd60-filter/wait_and_resume.sh`（后台守候，等其它回放/prefect 结束、空闲 ≥30%、swap <4GB 再跑；08:44–18:35 不启动），断点续跑已完成的天数。
+
+## §1078 [短线·现役出场消融] oversold-capital-reversal（超跌资金反包）「破买入日最低价出场」EL_C 是否保留 — 预注册（2026-12-16 01:20 CST 冻结，跑任何收益之前；规则不再改）
+
+- 移除什么：`backend/skills/oversold-capital-reversal/strategy.yaml` 的 `entry_low_exit: {mode: close}`（持仓中收盘跌破买入日最低价 → 当日收盘离场）。只动这一条；选股、默认出场 + exit_overrides（激活 3%/锁利 0.3）、止损、移动止盈、持有上限、费用、成交规则全同。
+- 为什么测：12-15 长上影消融现行组 83 笔里 17 笔由它卖出（约 20%）。§185 是在 4 条短线（其中炒股养家、陈小群已退役）合并面板上采纳的，每笔只 +0.03pp（R12 +1.438→+1.469），理由主要是回撤；之后 §352 改了入池，从没按现行规则单策略做移除对照。主线相对强度龙头同样声明了它，但它先有 MA5 破位离场，167 笔里只 3 笔由它卖出，本轮不测。
+- 口径：代码 `35fceda4`，数据截至 2026-12-15；信号日 2024-01-02～2026-12-14（C1 近一年先跑，C2 2025，C3 2024）；全期/近一年（2025-12-15 起）/更早三窗，全部历史复核。正式回放入口 `research_strategy_ablation_fast` 的 solo 口径，historical universe，长上影/突破按日 K 现算，不读库列与 Parquet 缓存。选股不受出场影响，每天一遍选股，同一张卡分别按 A（含 EL_C）/B（不含）模拟；账户两组各自按交易日顺序跑。主指标 = 100 万、15 槽（只算盯市回撤，不是仓位建议）、每日最多 3 只、线 72 的扣费账户收益差 B−A，往返 0.27%；21 日移动块 bootstrap 10,000 次（seed 20261216）。
+- 判定：支持移除 = 全期 ≥ +2pp 且区间下界 > 0、近一年 > 0、全期与近一年回撤恶化 ≤ 2pp；支持保留 = 全期 ≤ −2pp 且区间上界 < 0、近一年 ≤ 0；其余证据不足。全期被改写成交 < 10 笔或基线对 rebuild-oversold-capital-reversal-v20261128a 召回 < 80% → 证据不足；A/B 出票不同、非 EL 单离场不同、EL 单 B 组离场未晚于 A、B 组出现 entry_low_close → FAILED。
+- 冻结前看过：上述离场原因计数、probe.py 三天的代码/日期/离场原因与测速（约 4–8 秒/天，峰值 RSS 约 3.9GB），未看收益。
+- 产物与续跑：`output/research/ablation/2026-12-16-oversold-entry-low-exit/`；`nohup bash output/research/ablation/2026-12-16-oversold-entry-low-exit/wait_and_resume.sh >> output/research/ablation/2026-12-16-oversold-entry-low-exit/wait.log 2>&1 &`（单进程；08:45–18:35 不跑；swap 较块启动时涨 >1GB 或空闲 <15% 自动暂停后守候续跑）。
