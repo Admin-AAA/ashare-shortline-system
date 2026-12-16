@@ -10,6 +10,7 @@ _simulation 因果出场比较两臂选中票逐笔/日cohort，定位"剔除该
       --exclude weak-market-strong-stock-reversal
 """
 from __future__ import annotations
+import os
 import argparse, sys
 from pathlib import Path
 import pandas as pd
@@ -26,6 +27,28 @@ from app.services.backtest.policy_experiment import (
 from app.services.backtest.stock_metadata import StockMetadataHistoryProvider
 from app.models.tables import SkillRegistry
 from sqlalchemy import select
+
+
+def _disable_live_dedup_for_replay() -> bool:
+    """研究回放禁用「读生产库 live_forward 推荐」的跨 run 去重（只在本研究进程内 monkeypatch）。
+
+    缺陷（baseline_audit 2026-12-16，见 output/research/ablation/2026-12-15-vpb-maxdd60-filter/
+    baseline_audit/report.md）：ProductionRecommendationAssembly.aggregate 会调用
+    workbench_service._same_day_recommended_codes / _recent_recommended_codes /
+    _same_day_industry_counts，它们读的是生产库里**实盘 live_forward** 推荐。历史回放时，凡是
+    策略已有实盘出票的日子，实盘出过的票会被当成「同日/近 7 天重复」剔掉（行业计数同理），
+    回放结果被未来才存在的实盘记录污染。VPB 11-30～12-15 实测召回 59%→94%。
+    这里把三个函数换成返回空，生产代码（adapters.py / workbench_service.py）不改。
+    设 ABLATION_LIVE_DEDUP=1 可恢复旧（有缺陷）口径，仅用于复现历史结果。
+    """
+    if os.environ.get("ABLATION_LIVE_DEDUP", "0") == "1":
+        return False
+    import app.services.workbench_service as _ws
+
+    _ws._same_day_recommended_codes = lambda *a, **k: set()
+    _ws._recent_recommended_codes = lambda *a, **k: set()
+    _ws._same_day_industry_counts = lambda *a, **k: {}
+    return True
 
 
 def enabled_skill_ids(db) -> list[str]:
@@ -92,6 +115,7 @@ def main():
     ap.add_argument("--score-line", type=float, default=72.0); ap.add_argument("--output-count", type=int, default=10)
     args = ap.parse_args()
     ep = ExecutionPolicy(); pol = load_production_selection_policy()  # 当前生产默认版本（v4），不硬编码
+    _disable_live_dedup_for_replay()  # 回放禁用 live_forward 跨 run 去重（实现缺陷修复）
     db = SessionLocal()
     try:
         all_ids = enabled_skill_ids(db)

@@ -53,6 +53,29 @@ from app.services.runs.skill_gate import build_skill_rule_gate  # noqa: E402
 from app.services.runs.stages.adapters import ProductionRecommendationAssembly  # noqa: E402
 from app.services.workbench_service import _prelim_rule_score  # noqa: E402
 
+
+def _disable_live_dedup_for_replay() -> bool:
+    """研究回放禁用「读生产库 live_forward 推荐」的跨 run 去重（只在本研究进程内 monkeypatch）。
+
+    缺陷（baseline_audit 2026-12-16，见 output/research/ablation/2026-12-15-vpb-maxdd60-filter/
+    baseline_audit/report.md）：ProductionRecommendationAssembly.aggregate 会调用
+    workbench_service._same_day_recommended_codes / _recent_recommended_codes /
+    _same_day_industry_counts，它们读的是生产库里**实盘 live_forward** 推荐。历史回放时，凡是
+    策略已有实盘出票的日子，实盘出过的票会被当成「同日/近 7 天重复」剔掉（行业计数同理），
+    回放结果被未来才存在的实盘记录污染。VPB 11-30～12-15 实测召回 59%→94%。
+    这里把三个函数换成返回空，生产代码（adapters.py / workbench_service.py）不改。
+    设 ABLATION_LIVE_DEDUP=1 可恢复旧（有缺陷）口径，仅用于复现历史结果。
+    """
+    if os.environ.get("ABLATION_LIVE_DEDUP", "0") == "1":
+        return False
+    import app.services.workbench_service as _ws
+
+    _ws._same_day_recommended_codes = lambda *a, **k: set()
+    _ws._recent_recommended_codes = lambda *a, **k: set()
+    _ws._same_day_industry_counts = lambda *a, **k: {}
+    return True
+
+
 WINDOWS = {
     "W1": ("2025-01-15", "2026-01-16"),
     "W2": ("2026-01-17", "2026-07-30"),
@@ -376,6 +399,8 @@ def _worker_setup(
     mkt_returns: tuple[str, dict] | None = None,
 ) -> None:
     """每个进程（含主进程）各自准备 builder + session；worker 之间不共享任何对象。"""
+    # 回放禁用 live_forward 跨 run 去重（实现缺陷修复，见 _disable_live_dedup_for_replay）
+    _disable_live_dedup_for_replay()
     if mkt_returns is not None:
         # 等权指数按日均值由主进程整窗查一次：6 个进程各自首查 130 天全市场聚合会同时打满 MySQL、读超时
         from app.services import market_trend as _mt

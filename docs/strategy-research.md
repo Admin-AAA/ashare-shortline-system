@@ -13607,3 +13607,11 @@ N3 回测里被≥2 个成员同时买入的 (票,入场日) 占比 7%。
 - 依据：消融 output/research/ablation/2026-12-15-lowprice-min-close/report.md，按预注册判定「支持移除」：全期账户收益 +69.38% → +86.31%（差约 +15.9pp，区间 +0.3~+22.7），近一年 +8.40% → +12.46%（区间 +0.6~+9.0），全期回撤 −19.96% → −19.32%、近一年 −8.31% → −9.33%。风险提示：2 元以下新增仅 15 笔，收益集中在 2024-09~10 两笔（+68.6%、+39.2%），去掉两笔后仍 +5.3%/笔；回测未计冲击成本。
 - 改动：backend/app/services/midterm_service.py 的 _generate_picks_loop 里 lowprice_small 分支改为 _lowprice_universe(..., min_close=0.0)，与消融 B 组完全一致；函数默认值 2.0 保留供研究复现原口径。其余规则（ST/退市整理、北交所、上市≥250 日、20 日均额>3000 万、最低价 200 ∩ 最小市值 200、按市值取 10、小盘闸门、持 20 日）不变；同家族其他策略不动。
 - 生效：下一个小盘闸门开启的周五批次起（已出票的历史记录不改）。现役规则变更不属于新上线，不做 3 个月 replay 回补。
+
+
+## §1080 [研究工具·缺陷修复] 研究回放读实盘推荐做去重 → 实盘出过的票被回放剔掉（2026-12-16 CST）
+
+- 缺陷：research_strategy_ablation_fast.py 聚合走生产 ProductionRecommendationAssembly.aggregate，其中 workbench_service._same_day_recommended_codes / _recent_recommended_codes（及 _same_day_industry_counts）读生产库 live_forward 实盘推荐做同日 / 近 7 天去重。凡策略已有实盘出票的日子，实盘出过的票在历史回放里被当成重复票剔掉、后排票递补。发现经过：output/research/ablation/2026-12-15-vpb-maxdd60-filter/baseline_audit/report.md（VPB 基线召回 59% → 94%）。
+- 修复：_worker_setup 开头调用 _disable_live_dedup_for_replay()，只在研究进程内把三个函数换成返回空（环境变量 ABLATION_LIVE_DEDUP=1 可复现旧口径）；生产 adapters.py / workbench_service.py 不改。同走 aggregate 的 research_strategy_exclude_canonical.py、research_selected_provenance.py 同法修复。验证：修复后脚本不加任何补丁重放 VPB 2026-11-30～12-15，A/B 逐日逐只（含分数、收益）与 baseline_audit clean 口径完全一致。
+- §1077 修正后：B−A 账户收益差 R12 +4.06pp → +2.02pp，N3 +3.78pp → +2.29pp；结论仍为 ADOPT，但证据偏弱（区间本就跨 0）。
+- 影响面：用这个入口、且策略在生产库有 live_forward 出票日的已归档消融 5 轮（oversold ×3、sector-rs ×2），污染日全在近一年；复核清单与优先级见 output/research/ablation/index.md 附录「回放去重污染」，由定时任务逐轮复核，本次不重跑。2026-12-16-sector-rs-weak-regime-cap 尚未回放，启动时自动用修复后脚本（实现缺陷修复，不改预注册）。
