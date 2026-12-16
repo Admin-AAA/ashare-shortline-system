@@ -13588,6 +13588,9 @@ N3 回测里被≥2 个成员同时买入的 (票,入场日) 占比 7%。
 - 中间数（仅 C1 前 179 天，**不作判定**）：A 组成交 21 笔、每笔 +2.60%、胜率 71%；B 组 12 笔、每笔 +7.24%、胜率 92%；B 出票 dd60 记录缺失 0。样本很小，须等 C1–C3 全部跑完、按预注册在 R12/N3 判定。
 - 续跑：`output/research/ablation/2026-12-15-vpb-maxdd60-filter/wait_and_resume.sh`（后台守候，等其它回放/prefect 结束、空闲 ≥30%、swap <4GB 再跑；08:44–18:35 不启动），断点续跑已完成的天数。
 
+- **结果（2026-12-16 00:10 CST 结算，按预注册判定 ADOPT）**：R12 A 34 笔每笔 +1.69%/PF 2.03/回撤 −2.08% → B 17 笔每笔 +6.00%/PF 17.42/回撤 −0.88%；N3 A 80 笔 +1.01%/PF 1.52/−2.44% → B 51 笔 +2.38%/PF 2.80/−2.01%。被过滤票 R12 每笔 −1.39%、N3 −0.75%（都亏）。限制：账户收益差 95% 区间两窗跨 0；R12 B 只有 17 笔；基线对生产记录召回 59%。
+- **上线（2026-12-16 早间 CST）**：backend/skills/volume-platform-breakout/strategy.yaml 的 universe.include 追加 max_dd60 >= -20。报告 output/research/ablation/2026-12-15-vpb-maxdd60-filter/report.md。
+
 ## §1078 [短线·现役出场消融] oversold-capital-reversal（超跌资金反包）「破买入日最低价出场」EL_C 是否保留 — 预注册（2026-12-16 01:20 CST 冻结，跑任何收益之前；规则不再改）
 
 - 移除什么：`backend/skills/oversold-capital-reversal/strategy.yaml` 的 `entry_low_exit: {mode: close}`（持仓中收盘跌破买入日最低价 → 当日收盘离场）。只动这一条；选股、默认出场 + exit_overrides（激活 3%/锁利 0.3）、止损、移动止盈、持有上限、费用、成交规则全同。
@@ -13596,3 +13599,5 @@ N3 回测里被≥2 个成员同时买入的 (票,入场日) 占比 7%。
 - 判定：支持移除 = 全期 ≥ +2pp 且区间下界 > 0、近一年 > 0、全期与近一年回撤恶化 ≤ 2pp；支持保留 = 全期 ≤ −2pp 且区间上界 < 0、近一年 ≤ 0；其余证据不足。全期被改写成交 < 10 笔或基线对 rebuild-oversold-capital-reversal-v20261128a 召回 < 80% → 证据不足；A/B 出票不同、非 EL 单离场不同、EL 单 B 组离场未晚于 A、B 组出现 entry_low_close → FAILED。
 - 冻结前看过：上述离场原因计数、probe.py 三天的代码/日期/离场原因与测速（约 4–8 秒/天，峰值 RSS 约 3.9GB），未看收益。
 - 产物与续跑：`output/research/ablation/2026-12-16-oversold-entry-low-exit/`；`nohup bash output/research/ablation/2026-12-16-oversold-entry-low-exit/wait_and_resume.sh >> output/research/ablation/2026-12-16-oversold-entry-low-exit/wait.log 2>&1 &`（单进程；08:45–18:35 不跑；swap 较块启动时涨 >1GB 或空闲 <15% 自动暂停后守候续跑）。
+
+- **结果（2026-12-16 02:11 CST 结算）**：证据不足（全期差 −0.76pp，未到 −2pp 保留门槛；方向偏保留，2024–2025 段去掉少赚 0.94pp 且区间不跨 0；近一年几乎相同）。现行 EL_C 规则不变。报告 output/research/ablation/2026-12-16-oversold-entry-low-exit/report.md。

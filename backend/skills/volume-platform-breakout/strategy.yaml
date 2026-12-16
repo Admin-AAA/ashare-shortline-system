@@ -17,6 +17,7 @@ universe:
   include:
     - "amount_yi >= 2"
     - "twenty_cm_risk_gate != 'block'"
+    - "max_dd60 >= -20"  # §1077 ADOPT 2026-12-16：60 日内收盘最大回撤不深于 20%
   exclude:
     - "is_st == true"
     - "announcement_negative_count > 0"
