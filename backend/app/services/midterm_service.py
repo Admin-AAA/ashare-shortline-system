@@ -44,7 +44,7 @@ STRATEGIES: dict[str, dict[str, Any]] = {
     "mid-lowprice-smallcap-weekly": {
         "name": "低价股×小市值周度（小盘趋势过滤，持20日）",
         "horizon": "mid",
-        "summary": "每个周五收盘后，在全A（剔除ST/退市整理、北交所、上市不足一年、20日均成交额<3000万、收盘价≤2元；不要求盈利）里，同时满足「收盘价最低的200只之一」和「总市值最小的200只之一」的股票，按总市值从小到大取前10只，次日开盘买入、各持有20个交易日。与「小市值周度」相同：仅当小盘指数（最小400只等权）站上20日均线时开新仓。思路来自邢不行「低价股效应」：散户的「便宜错觉」+ 超跌反转。",
+        "summary": "每个周五收盘后，在全A（剔除ST/退市整理、北交所、上市不足一年、20日均成交额<3000万；不设股价下限、不要求盈利）里，同时满足「收盘价最低的200只之一」和「总市值最小的200只之一」的股票，按总市值从小到大取前10只，次日开盘买入、各持有20个交易日。与「小市值周度」相同：仅当小盘指数（最小400只等权）站上20日均线时开新仓。思路来自邢不行「低价股效应」：散户的「便宜错觉」+ 超跌反转。",
         "kind": "lowprice_small",
         "guard": True,
         "top_n": 10,
@@ -1268,7 +1268,8 @@ def _universe(db, as_of: str, limit: int) -> list[dict[str, Any]]:
 
 def _lowprice_universe(db, as_of: str, limit: int, rank_n: int = 200, min_close: float = 2.0) -> list[dict[str, Any]]:
     """§277 LPS_W：合格池（非ST/退市、非北交所、上市≥250个交易日、20日均额>3000万、收盘价>2元，不要求盈利）里
-    收盘价最低 rank_n 只 ∩ 总市值最小 rank_n 只，按总市值升序取 limit 只。与 scripts/midterm/lt_research104.py 口径一致。"""
+    收盘价最低 rank_n 只 ∩ 总市值最小 rank_n 只，按总市值升序取 limit 只。与 scripts/midterm/lt_research104.py 口径一致。
+    2026-12-16 起生产出票调用传 min_close=0.0（用户批准去掉 2 元下限）；默认值 2.0 保留供研究复现原口径。"""
     dates = [r[0] for r in db.execute(text(
         "SELECT DISTINCT trade_date FROM daily_kbars WHERE code='000001' AND trade_date<=:d "
         "ORDER BY trade_date DESC LIMIT 251"), {"d": as_of})]
@@ -3646,7 +3647,8 @@ def _generate_picks_loop(db, as_of: str, d, force: bool, horizon, strategy_ids, 
             result[sid] = {"skipped": "small_cap_below_ma20", **guard}
             continue
         if meta.get("kind") == "lowprice_small":
-            picks = _lowprice_universe(db, as_of, meta["top_n"])
+            # 2026-12-16 用户批准去掉「收盘价>2元」下限（消融 output/research/ablation/2026-12-15-lowprice-min-close/）
+            picks = _lowprice_universe(db, as_of, meta["top_n"], min_close=0.0)
         elif meta.get("kind") in ("smallcap_div", "smallcap_lowps", "smallcap_rev"):
             picks = _smallcap_div_universe(db, as_of, meta["top_n"], factor={"smallcap_lowps": "ps_ttm", "smallcap_rev": "r20"}.get(meta["kind"], "dv_ttm"))
             if picks is None:

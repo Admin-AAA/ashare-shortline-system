@@ -13601,3 +13601,9 @@ N3 回测里被≥2 个成员同时买入的 (票,入场日) 占比 7%。
 - 产物与续跑：`output/research/ablation/2026-12-16-oversold-entry-low-exit/`；`nohup bash output/research/ablation/2026-12-16-oversold-entry-low-exit/wait_and_resume.sh >> output/research/ablation/2026-12-16-oversold-entry-low-exit/wait.log 2>&1 &`（单进程；08:45–18:35 不跑；swap 较块启动时涨 >1GB 或空闲 <15% 自动暂停后守候续跑）。
 
 - **结果（2026-12-16 02:11 CST 结算）**：证据不足（全期差 −0.76pp，未到 −2pp 保留门槛；方向偏保留，2024–2025 段去掉少赚 0.94pp 且区间不跨 0；近一年几乎相同）。现行 EL_C 规则不变。报告 output/research/ablation/2026-12-16-oversold-entry-low-exit/report.md。
+
+## §1079 [中线·现役规则变更] mid-lowprice-smallcap-weekly（低价股×小市值周度）去掉「收盘价>2 元」下限（2026-12-16 11:21 CST 用户批准）
+
+- 依据：消融 output/research/ablation/2026-12-15-lowprice-min-close/report.md，按预注册判定「支持移除」：全期账户收益 +69.38% → +86.31%（差约 +15.9pp，区间 +0.3~+22.7），近一年 +8.40% → +12.46%（区间 +0.6~+9.0），全期回撤 −19.96% → −19.32%、近一年 −8.31% → −9.33%。风险提示：2 元以下新增仅 15 笔，收益集中在 2024-09~10 两笔（+68.6%、+39.2%），去掉两笔后仍 +5.3%/笔；回测未计冲击成本。
+- 改动：backend/app/services/midterm_service.py 的 _generate_picks_loop 里 lowprice_small 分支改为 _lowprice_universe(..., min_close=0.0)，与消融 B 组完全一致；函数默认值 2.0 保留供研究复现原口径。其余规则（ST/退市整理、北交所、上市≥250 日、20 日均额>3000 万、最低价 200 ∩ 最小市值 200、按市值取 10、小盘闸门、持 20 日）不变；同家族其他策略不动。
+- 生效：下一个小盘闸门开启的周五批次起（已出票的历史记录不改）。现役规则变更不属于新上线，不做 3 个月 replay 回补。
